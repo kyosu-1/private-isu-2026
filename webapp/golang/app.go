@@ -394,7 +394,14 @@ func getIndex(w http.ResponseWriter, r *http.Request) {
 
 	results := []Post{}
 
-	err := db.SelectContext(ctx, &results, "SELECT `id`, `user_id`, `body`, `mime`, `created_at` FROM `posts` ORDER BY `created_at` DESC")
+	// makePosts は「del_flg=0 のユーザーの投稿を先頭から20件」しか使わないのに、
+	// 元の実装は posts 全件(1万行)を毎回取得していた。
+	// 同じ絞り込みをSQL側でやってLIMITする。取れる結果は完全に同じ。
+	err := db.SelectContext(ctx, &results,
+		"SELECT p.`id`, p.`user_id`, p.`body`, p.`mime`, p.`created_at`"+
+			" FROM `posts` p JOIN `users` u ON p.`user_id` = u.`id`"+
+			" WHERE u.`del_flg` = 0"+
+			" ORDER BY p.`created_at` DESC LIMIT ?", postsPerPage)
 	if err != nil {
 		log.Print(err)
 		return
@@ -441,7 +448,11 @@ func getAccountName(w http.ResponseWriter, r *http.Request) {
 
 	results := []Post{}
 
-	err = db.SelectContext(ctx, &results, "SELECT `id`, `user_id`, `body`, `mime`, `created_at` FROM `posts` WHERE `user_id` = ? ORDER BY `created_at` DESC", user.ID)
+	// この user は del_flg=0 が確定しているので makePosts の絞り込みは全件通る。
+	// よって LIMIT 20 を付けても結果は変わらない。
+	err = db.SelectContext(ctx, &results,
+		"SELECT `id`, `user_id`, `body`, `mime`, `created_at` FROM `posts`"+
+			" WHERE `user_id` = ? ORDER BY `created_at` DESC LIMIT ?", user.ID, postsPerPage)
 	if err != nil {
 		log.Print(err)
 		return
@@ -460,33 +471,23 @@ func getAccountName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	postIDs := []int{}
-	err = db.SelectContext(ctx, &postIDs, "SELECT `id` FROM `posts` WHERE `user_id` = ?", user.ID)
+	// 元の実装は投稿IDを全部引いてきて件数を数え、さらにそのIDを並べた
+	// 巨大な IN (...) を組み立てていた（クエリ長が最大1.19MBに達していた）。
+	// どちらもSQL側で数えれば済む。
+	postCount := 0
+	err = db.GetContext(ctx, &postCount, "SELECT COUNT(*) FROM `posts` WHERE `user_id` = ?", user.ID)
 	if err != nil {
 		log.Print(err)
 		return
 	}
-	postCount := len(postIDs)
 
 	commentedCount := 0
-	if postCount > 0 {
-		s := []string{}
-		for range postIDs {
-			s = append(s, "?")
-		}
-		placeholder := strings.Join(s, ", ")
-
-		// convert []int -> []any
-		args := make([]any, len(postIDs))
-		for i, v := range postIDs {
-			args[i] = v
-		}
-
-		err = db.GetContext(ctx, &commentedCount, "SELECT COUNT(*) AS count FROM `comments` WHERE `post_id` IN ("+placeholder+")", args...)
-		if err != nil {
-			log.Print(err)
-			return
-		}
+	err = db.GetContext(ctx, &commentedCount,
+		"SELECT COUNT(*) FROM `comments` c JOIN `posts` p ON c.`post_id` = p.`id`"+
+			" WHERE p.`user_id` = ?", user.ID)
+	if err != nil {
+		log.Print(err)
+		return
 	}
 
 	me := getSessionUser(r)
@@ -530,7 +531,12 @@ func getPosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	results := []Post{}
-	err = db.SelectContext(ctx, &results, "SELECT `id`, `user_id`, `body`, `mime`, `created_at` FROM `posts` WHERE `created_at` <= ? ORDER BY `created_at` DESC", t.Format(ISO8601Format))
+	// getIndex と同じ理由でJOIN+LIMITにする
+	err = db.SelectContext(ctx, &results,
+		"SELECT p.`id`, p.`user_id`, p.`body`, p.`mime`, p.`created_at`"+
+			" FROM `posts` p JOIN `users` u ON p.`user_id` = u.`id`"+
+			" WHERE u.`del_flg` = 0 AND p.`created_at` <= ?"+
+			" ORDER BY p.`created_at` DESC LIMIT ?", t.Format(ISO8601Format), postsPerPage)
 	if err != nil {
 		log.Print(err)
 		return

@@ -1,0 +1,6 @@
+timestamp : 20260820-221411
+commit    : 99659d3  perf: comments/posts に計測根拠のあるインデックスを追加
+app       : private-isu-1 (10.100.0.244)
+bench     : private-isu-4
+note      : 
+dirty     : 1 files uncommitted
