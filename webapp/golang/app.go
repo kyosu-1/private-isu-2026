@@ -321,6 +321,13 @@ func imagePath(id int, mime string) string {
 
 // saveImageFile は書きかけのファイルがnginxに配信されないよう、
 // 一時ファイルに書いてから rename する（同一ディレクトリなのでrenameは原子的）。
+//
+// 一時ファイル名は **呼び出しごとにユニークでなければならない**。
+// 以前は "<path>.tmp<pid>" にしていたため、同じ画像IDに対する保存が並行すると
+// 両者が同じ一時ファイルを掴み、先に rename した方が勝って後続が ENOENT になった。
+// postIndex ではそれがレスポンス未書き込み(=302を返さない)に化けて
+// 「リダイレクト先URLが正しくありません」というベンチ失敗になっていた。
+// os.CreateTemp なら名前の一意性はOSが保証する。
 func saveImageFile(id int, mime string, data []byte) error {
 	p := imagePath(id, mime)
 	if p == "" {
@@ -329,11 +336,54 @@ func saveImageFile(id int, mime string, data []byte) error {
 	if err := os.MkdirAll(imageDir, 0o755); err != nil {
 		return err
 	}
-	tmp := fmt.Sprintf("%s.tmp%d", p, os.Getpid())
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	f, err := os.CreateTemp(imageDir, ".tmp-")
+	if err != nil {
 		return err
 	}
+	tmp := f.Name()
+	defer os.Remove(tmp) // rename に成功していれば既に無いので害はない
+
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil { // CreateTemp は 0600 で作る
+		return err
+	}
+	// rename は既存ファイルがあっても上書きで成功する（Linux）。
+	// 同じ画像を並行して保存しても、どちらも同じ中身なので勝敗はどうでもよい。
 	return os.Rename(tmp, p)
+}
+
+// cleanupImageFiles は初期化時に、初期データの範囲外(id > 10000)の画像ファイルを消す。
+//
+// GET /initialize は posts の id > 10000 を消すが、対応する画像ファイルは残る。
+// ベンチ1回あたり1000件以上投稿されるので、放っておくとディスクが埋まって
+// 競技が続けられなくなる（実際に 15GB のうち 85% まで到達した）。
+// 消す対象は「消えた投稿の画像」だけなので、採点に影響しない。
+func cleanupImageFiles() {
+	entries, err := os.ReadDir(imageDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		// 書きかけの一時ファイルも掃除する
+		if strings.HasPrefix(name, ".tmp-") {
+			os.Remove(filepath.Join(imageDir, name))
+			continue
+		}
+		id, err := strconv.Atoi(strings.TrimSuffix(name, filepath.Ext(name)))
+		if err != nil {
+			continue
+		}
+		if id > 10000 {
+			os.Remove(filepath.Join(imageDir, name))
+		}
+	}
 }
 
 func isLogin(u User) bool {
@@ -409,6 +459,7 @@ func initTemplates() {
 func getInitialize(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	dbInitialize(ctx)
+	cleanupImageFiles()
 	w.WriteHeader(http.StatusOK)
 }
 
