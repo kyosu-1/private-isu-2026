@@ -1037,6 +1037,13 @@ func main() {
 	cfg.DBName = dbname
 	cfg.Params = map[string]string{
 		"charset": "utf8mb4",
+		// プリペアドステートメントをやめてクライアント側で値を埋め込む。
+		// スロークエリログ上 ADMIN PREPARE が 111,256回/60秒 でDB時間の10.5%を
+		// 占めていた。database/sql は Query のたびに PREPARE -> EXECUTE -> CLOSE の
+		// 3往復をするため、1クエリあたり最低3回のラウンドトリップになっていた。
+		// interpolateParams=true なら1往復で済む。
+		// 値のエスケープはドライバが行うので、SQLインジェクションの経路は増えない。
+		"interpolateParams": "true",
 	}
 	cfg.ParseTime = true
 	cfg.Loc = time.Local
@@ -1047,6 +1054,15 @@ func main() {
 		log.Fatalf("Failed to connect to DB: %s.", err.Error())
 	}
 	defer db.Close()
+
+	// database/sql の MaxIdleConns 既定は 2 しかないため、同時実行数が増えると
+	// 接続をその都度張り直していた（Connections=46,121 に対して
+	// Max_used_connections=30。つまりほぼ全部が使い捨て）。
+	// MySQL 側の max_connections は 151 なので、その内側に収まる値にする。
+	db.SetMaxOpenConns(96)
+	db.SetMaxIdleConns(96)
+	// 接続の寿命は切らない。60秒しか走らないベンチで張り直す理由がない。
+	db.SetConnMaxLifetime(0)
 
 	// pprof は競技対象のポート(8080)とは別の localhost:6060 で出す。
 	// 外からは触れないし、アプリのURI/レスポンスも変えないのでレギュレーションに触れない。
