@@ -47,6 +47,20 @@ ssh "$APP" "set -euo pipefail
   sleep 0.2
 "
 
+# ミドルウェアを再起動した直後は、アプリのコネクションプールに死んだ接続が残る。
+# ベンチの最初のリクエストは GET /initialize なので、そこで掴むと
+# 「初期化リクエストに失敗しました」で pass:false になり1回分無駄になる。
+# 計測に入る前に一度叩いて、死んだ接続を追い出しつつ疎通を確認する。
+echo "==> [1.5/4] ウォームアップ"
+for path in / /initialize; do
+  code="$(ssh "$APP" "curl -s -o /dev/null -w '%{http_code}' http://localhost$path")"
+  echo "    GET $path -> $code"
+  if [ "$code" != "200" ]; then
+    echo "!! ウォームアップに失敗しました。ベンチを中止します。" >&2
+    exit 1
+  fi
+done
+
 echo "==> [2/4] ベンチ実行 -> http://$TARGET_IP"
 set +e
 ssh "$BENCH_HOST" "sudo -u isucon $REMOTE_ROOT/benchmarker/bin/benchmarker \
