@@ -44,6 +44,10 @@ ssh "$APP" "set -euo pipefail
   sudo truncate -s 0 /var/log/mysql/slow.log 2>/dev/null || true
   # ベンチ中のリソースを裏で記録（ベンチは60秒 + initialize分の余裕）
   nohup sudo sh -c 'vmstat 1 90 > /tmp/vmstat.txt 2>&1' >/dev/null 2>&1 &
+  # プロセス別CPU。「アプリを速くしたのにスコアが動かない」ときは、
+  # そもそもアプリがマシン全体のCPUの何割を使っているかを見ないと判断できない
+  # (nginx/mysqld が食っているなら、アプリの最適化はどれだけやっても効かない)。
+  nohup sudo sh -c 'pidstat -u 1 80 > /tmp/pidstat.txt 2>&1' >/dev/null 2>&1 &
   sleep 0.2
 "
 
@@ -78,6 +82,8 @@ cat "$OUT/score.json"
 
 echo "==> [3/4] 解析"
 ssh "$APP" "sudo top -bn1 -o %CPU | head -25" > "$OUT/top.txt" 2>&1 || true
+ssh "$APP" "cat /tmp/pidstat.txt" > "$OUT/pidstat-raw.txt" 2>&1 || true
+./tools/analyze/cpu-by-process.sh "$OUT/pidstat-raw.txt" > "$OUT/cpu-by-process.txt" 2>/dev/null || true
 ssh "$APP" "cat /tmp/vmstat.txt" > "$OUT/vmstat.txt" 2>&1 || true
 ssh "$BENCH_HOST" "cat /tmp/vmstat.txt" > "$OUT/vmstat-bench.txt" 2>&1 || true
 # ネットワーク転送量。画像配信が支配的なので帯域が上限になっていないかを見る。

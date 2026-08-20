@@ -1,0 +1,6 @@
+timestamp : 20260821-001105
+commit    : 67994fa  wip: posts.html を手書きレンダラに置き換える(検証モード付き)
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 3 files uncommitted
