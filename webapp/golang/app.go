@@ -1195,8 +1195,18 @@ func main() {
 	// 接続の寿命は切らない。60秒しか走らないベンチで張り直す理由がない。
 	db.SetConnMaxLifetime(0)
 
+	// 起動時のユーザーキャッシュ読み込みは **失敗してもプロセスを落とさない**。
+	//
+	// サーバー再起動直後は isu-go が mysql より先に起動しうる。ここで log.Fatal すると
+	// サービスが落ちたまま復帰せず、再起動後にアプリが上がらない = スコア0になる。
+	// 実際に再起動試験で
+	//   failed to load users: dial tcp 127.0.0.1:3306: connect: connection refused
+	// を踏んで isu-go が failed のままになった。
+	//
+	// キャッシュが空でも cachedUserByID のミス時にDBへフォールバックするので正しく動く。
+	// さらにベンチは必ず GET /initialize から始まり、そこで全件読み直す。
 	if err := reloadUserCache(context.Background()); err != nil {
-		log.Fatalf("failed to load users: %s", err)
+		log.Printf("initial user cache load failed (continuing; filled lazily and on /initialize): %s", err)
 	}
 
 	// pprof は競技対象のポート(8080)とは別の localhost:6060 で出す。

@@ -1,0 +1,6 @@
+timestamp : 20260820-234015
+commit    : e252e84  perf: nginxとアプリの間をUnixドメインソケットにする
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 1 files uncommitted

@@ -1,17 +1,24 @@
 [Unit]
 Description=isu-go
-After=syslog.target
+After=syslog.target network-online.target mysql.service memcached.service
+Wants=network-online.target mysql.service memcached.service
 
 [Service]
 WorkingDirectory=/home/isucon/private_isu/webapp/golang
 EnvironmentFile=/home/isucon/env.sh
 Environment=RACK_ENV=production
-PIDFile=/home/isucon/private_isu/webapp/golang/server.pid
 
 User=isucon
 Group=isucon
-ExecStart=/home/isucon/private_isu/webapp/golang/app -bind "127.0.0.1:8080"
+ExecStart=/home/isucon/private_isu/webapp/golang/app
 ExecStop=/bin/kill -s QUIT $MAINPID
+
+# レギュレーション「任意のタイミングでのサーバ再起動に耐えること」への保険。
+# After= は「mysql が起動を開始した」ことしか保証せず、
+# 「接続を受け付けられる状態になった」ことは保証しない。
+# 何らかの理由で起動に失敗しても必ず上がり直すようにしておく。
+Restart=always
+RestartSec=1
 
 [Install]
 WantedBy=multi-user.target
