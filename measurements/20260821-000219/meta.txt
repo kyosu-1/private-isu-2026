@@ -1,0 +1,6 @@
+timestamp : 20260821-000219
+commit    : bc18258  perf: テンプレートのreflect呼び出しを事前計算に置き換える
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 1 files uncommitted

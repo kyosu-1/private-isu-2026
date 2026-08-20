@@ -130,3 +130,10 @@ dump-images: ## posts.imgdata を public/image/ に書き出す（nginx直配信
 .PHONY: migrate
 migrate: ## webapp/sql/migrations/*.sql を適用する（冪等）
 	@./tools/deploy/migrate.sh $(APP)
+
+.PHONY: html-save html-check
+html-save: ## レスポンスHTMLのスナップショットを取る（テンプレート変更前）
+	@./tools/analyze/html-diff.sh save $(APP)
+
+html-check: ## レスポンスHTMLが変わっていないか確認する（テンプレート変更後）
+	@./tools/analyze/html-diff.sh check $(APP)
