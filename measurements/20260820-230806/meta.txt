@@ -1,0 +1,6 @@
+timestamp : 20260820-230806
+commit    : 27d3856  docs: 計測プレイブックと改善の定石をまとめる
+app       : private-isu-1 (10.100.0.244)
+bench     : private-isu-4
+note      : 再起動試験後
+dirty     : 2 files uncommitted

@@ -107,3 +107,56 @@ cd ~/ghq/github.com/kyosu-1/private-isu-2026
 git init
 ```
 
+
+### 22:05〜22:50 計測ループの構築と改善（詳細は git log と scores/log.md）
+
+道具立てを作ってから、`make bench` → `measurements/` を読む → 1改善1コミット → `make deploy` → `make bench`
+を回した。個々の改善内容はコミットメッセージに根拠つきで書いてあるので、ここでは
+**環境側でハマった点**だけ残す。
+
+#### ハマった点と対処
+
+| 症状 | 原因 | 対処 |
+| --- | --- | --- |
+| `${1:?usage: ... {on\|off} ...}` が変な値になる | `${...:?}` のメッセージ内の `}` でパラメータ展開が切れる | メッセージに波括弧を入れない |
+| `go build -o app` が permission denied | ssh ユーザー `ubuntu` は `isucon` グループに入っていない | rsync は `--rsync-path="sudo -u isucon rsync"`、ビルドは `sudo -u isucon -H` |
+| ssh越しのSQLでバッククォートが消える | リモートシェルがコマンド置換として解釈する | SQLはファイルにして転送し `mysql < file` で流す |
+| スロークエリが `/var/lib/mysql/<hostname>-slow.log` に出る | 既定の出力先がホスト名依存 | `SET GLOBAL slow_query_log_file` で固定 |
+| MySQL再起動直後のベンチが score 0 | Goアプリのプール接続が死んでおり、最初の `GET /initialize` がそれを掴む | `tools/bench/run.sh` にウォームアップと疎通確認を追加 |
+| ディスクが85%まで逼迫 | binlogが1ベンチ110MB、画像ファイルとpostsテーブルが増え続ける | binlog停止、`/initialize` で画像掃除、新規投稿の imgdata をDBに入れない |
+| `GET /initialize` が4秒に伸びた | 画像1300件のunlinkが同期実行 | 削除対象の確定は同期、unlink は非同期 |
+| 再起動試験が誤って成功扱いになる | sshが繋がっただけで判定しており、再起動前のsshdに繋がっていた | `/proc/sys/kernel/random/boot_id` の変化で判定 |
+
+#### 環境を作り直したときの復元手順
+
+```sh
+AWS_PROFILE=personal isuenv up private-isu --nodes 1 --bench   # ベンチノード付き
+make hosts        # private IP を hosts.generated.mk に書き出す
+make setup        # 計測ツール導入 + Go切替 + マイグレーション + 画像書き出し + 計測ON
+make deploy       # ローカルのコードと設定を配布
+make bench        # ベースライン確認
+```
+
+### 23:08 再起動試験
+
+レギュレーションの「任意のタイミングでのサーバ再起動に耐えること」の確認。
+
+```sh
+./tools/bench/restart-test.sh private-isu-1
+```
+
+結果: 再起動後も isu-go / nginx / mysql が自動起動し、画像ファイル11105件がディスク上に残り、
+ベンチは **209344点 / fail=0** で通過。合格。
+
+### 23:00 ベンチマーカー側の飽和を確認
+
+アプリを最適化していった結果、**負荷をかける側が先に頭打ち**になった。
+
+| | us | sy | idle |
+| --- | ---: | ---: | ---: |
+| アプリ機 (private-isu-1) | 35% | 27% | **37%** |
+| ベンチ機 (private-isu-4) | 78% | 18% | **1〜3%** |
+
+private-isu 公式は競技 `c7a.large` / ベンチ `c7a.xlarge` を推奨しているが、
+isuenv は全ノード同一タイプだったため両方 `c7a.large` になっていた。
+→ isuenv に `--bench` / `--bench-instance-type` を追加する対応を実施。
