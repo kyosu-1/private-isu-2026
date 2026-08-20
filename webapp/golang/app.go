@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	_ "net/http/pprof"
 	"net/url"
 	"os"
 	"os/exec"
@@ -860,6 +861,13 @@ func main() {
 		log.Fatalf("Failed to connect to DB: %s.", err.Error())
 	}
 	defer db.Close()
+
+	// pprof は競技対象のポート(8080)とは別の localhost:6060 で出す。
+	// 外からは触れないし、アプリのURI/レスポンスも変えないのでレギュレーションに触れない。
+	// 使い方: ベンチを回している最中に ./tools/analyze/pprof.sh を実行する。
+	go func() {
+		log.Println(http.ListenAndServe("localhost:6060", nil))
+	}()
 
 	r := chi.NewRouter()
 

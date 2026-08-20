@@ -1,0 +1,6 @@
+timestamp : 20260820-222111
+commit    : b39e32e  perf: テンプレートを起動時に1回だけparseする
+app       : private-isu-1 (10.100.0.244)
+bench     : private-isu-4
+note      : 
+dirty     : 1 files uncommitted
