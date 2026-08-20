@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	crand "crypto/rand"
 	"crypto/sha512"
@@ -761,11 +762,11 @@ func getIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tmplIndex.Execute(w, struct {
-		Posts     []Post
+		PostsHTML template.HTML
 		Me        User
 		CSRFToken string
 		Flash     string
-	}{posts, me, getCSRFToken(r), getFlash(w, r, "notice")})
+	}{renderPosts(posts), me, getCSRFToken(r), getFlash(w, r, "notice")})
 }
 
 func getAccountName(w http.ResponseWriter, r *http.Request) {
@@ -840,13 +841,13 @@ func getAccountName(w http.ResponseWriter, r *http.Request) {
 	me := getSessionUser(r)
 
 	tmplUser.Execute(w, struct {
-		Posts          []Post
+		PostsHTML      template.HTML
 		User           User
 		PostCount      int
 		CommentCount   int
 		CommentedCount int
 		Me             User
-	}{posts, user, postCount, commentCount, commentedCount, me})
+	}{renderPosts(posts), user, postCount, commentCount, commentedCount, me})
 }
 
 func getPosts(w http.ResponseWriter, r *http.Request) {
@@ -892,7 +893,18 @@ func getPosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmplPosts.Execute(w, posts)
+	// このハンドラは posts.html だけを返すので、手書きの結果をそのまま書く。
+	b := renderPostsBytes(posts)
+	if verifyRender {
+		var want bytes.Buffer
+		if err := tmplPosts.Execute(&want, posts); err != nil {
+			logRenderMismatch("template execute failed: " + err.Error())
+		} else if want.String() != string(b) {
+			logRenderMismatch(firstDiff(want.String(), string(b)))
+		}
+	}
+	w.Write(b)
+	releasePostsBuf(b)
 }
 
 func getPostsID(w http.ResponseWriter, r *http.Request) {

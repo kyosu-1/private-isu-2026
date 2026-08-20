@@ -1,0 +1,6 @@
+timestamp : 20260821-000420
+commit    : fb85576  chore: レスポンスHTMLの完全一致を確認するツールを追加
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 1 files uncommitted
