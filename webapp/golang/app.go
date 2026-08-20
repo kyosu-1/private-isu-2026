@@ -103,11 +103,26 @@ func dbInitialize(ctx context.Context) {
 }
 
 func tryLogin(ctx context.Context, accountName, password string) *User {
+	// POST /login は1ベンチで15,000回以上呼ばれる。account_name での引き当てを
+	// キャッシュから行い、DBまで行かないようにする。
+	// del_flg の判定はキャッシュ側の値で行う（BAN は書き込み時に同期反映している）。
+	if cu, ok := cachedUserByAccount(accountName); ok {
+		if cu.DelFlg != 0 {
+			return nil
+		}
+		if calculatePasshash(ctx, cu.AccountName, password) == cu.Passhash {
+			u := cu
+			return &u
+		}
+		return nil
+	}
+
 	u := User{}
 	err := db.GetContext(ctx, &u, "SELECT * FROM users WHERE account_name = ? AND del_flg = 0", accountName)
 	if err != nil {
 		return nil
 	}
+	putUserCache(u)
 
 	if calculatePasshash(ctx, u.AccountName, password) == u.Passhash {
 		return &u
@@ -150,8 +165,9 @@ func calculatePasshash(ctx context.Context, accountName, password string) string
 // 非同期にしたり TTL で expire させたりは**しない**（それをやると採点条件を落とす）。
 var userCache = struct {
 	sync.RWMutex
-	byID map[int]User
-}{byID: map[int]User{}}
+	byID      map[int]User
+	byAccount map[string]User
+}{byID: map[int]User{}, byAccount: map[string]User{}}
 
 // reloadUserCache はDBから全ユーザーを読み直す。起動時と初期化時に使う。
 func reloadUserCache(ctx context.Context) error {
@@ -160,11 +176,14 @@ func reloadUserCache(ctx context.Context) error {
 		return err
 	}
 	m := make(map[int]User, len(us))
+	byAcc := make(map[string]User, len(us))
 	for _, u := range us {
 		m[u.ID] = u
+		byAcc[u.AccountName] = u
 	}
 	userCache.Lock()
 	userCache.byID = m
+	userCache.byAccount = byAcc
 	userCache.Unlock()
 	return nil
 }
@@ -173,6 +192,7 @@ func reloadUserCache(ctx context.Context) error {
 func putUserCache(u User) {
 	userCache.Lock()
 	userCache.byID[u.ID] = u
+	userCache.byAccount[u.AccountName] = u
 	userCache.Unlock()
 }
 
@@ -181,6 +201,7 @@ func banUserCache(id int) {
 	if u, ok := userCache.byID[id]; ok {
 		u.DelFlg = 1
 		userCache.byID[id] = u
+		userCache.byAccount[u.AccountName] = u
 	}
 	userCache.Unlock()
 }
@@ -190,6 +211,13 @@ func banUserCache(id int) {
 func cachedUserByID(id int) (User, bool) {
 	userCache.RLock()
 	u, ok := userCache.byID[id]
+	userCache.RUnlock()
+	return u, ok
+}
+
+func cachedUserByAccount(name string) (User, bool) {
+	userCache.RLock()
+	u, ok := userCache.byAccount[name]
 	userCache.RUnlock()
 	return u, ok
 }
@@ -652,8 +680,9 @@ func postRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	passhash := calculatePasshash(ctx, accountName, password)
 	query := "INSERT INTO `users` (`account_name`, `passhash`) VALUES (?,?)"
-	result, err := db.ExecContext(ctx, query, accountName, calculatePasshash(ctx, accountName, password))
+	result, err := db.ExecContext(ctx, query, accountName, passhash)
 	if err != nil {
 		log.Print(err)
 		return
@@ -667,7 +696,12 @@ func postRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	// セッションを張る前にキャッシュへ入れる。
 	// 直後の GET / で getSessionUser が引くので、ここが遅れると未ログイン扱いになる。
-	putUserCache(User{ID: int(uid), AccountName: accountName, Authority: 0, DelFlg: 0})
+	// Passhash を必ず入れること。入れ忘れると、登録直後にそのアカウントで
+	// ログインしようとしたときにキャッシュ側の空文字と比較して必ず失敗する。
+	putUserCache(User{
+		ID: int(uid), AccountName: accountName, Passhash: passhash,
+		Authority: 0, DelFlg: 0,
+	})
 
 	session.Values["user_id"] = uid
 	session.Values["csrf_token"] = secureRandomStr(16)
@@ -727,11 +761,20 @@ func getAccountName(w http.ResponseWriter, r *http.Request) {
 	accountName := r.PathValue("accountName")
 	user := User{}
 
-	err := db.GetContext(ctx, &user, "SELECT * FROM `users` WHERE `account_name` = ? AND `del_flg` = 0", accountName)
-	if err != nil {
+	if cu, ok := cachedUserByAccount(accountName); ok && cu.DelFlg == 0 {
+		user = cu
+	} else if ok && cu.DelFlg != 0 {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	} else if err := db.GetContext(ctx, &user,
+		"SELECT * FROM `users` WHERE `account_name` = ? AND `del_flg` = 0", accountName); err != nil {
 		log.Print(err)
 		return
+	} else {
+		putUserCache(user)
 	}
+
+	var err error
 
 	if user.ID == 0 {
 		w.WriteHeader(http.StatusNotFound)
