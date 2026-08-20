@@ -1,0 +1,6 @@
+timestamp : 20260820-232527
+commit    : 929eeb0  fix: Make変数を tools/ のスクリプトへexportする
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 1 files uncommitted
