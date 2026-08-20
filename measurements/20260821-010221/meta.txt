@@ -1,0 +1,6 @@
+timestamp : 20260821-010221
+commit    : 684fff5  docs: 52ac299（memcached枯渇の修正）のベンチ4回分を記録する
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 4 files uncommitted

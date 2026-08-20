@@ -243,3 +243,186 @@ ssh private-isu-1 'ethtool -S enp39s0 | grep allowance'
 画像の内容変更は失格。取れるのは Cache-Control / 304 で再送を減らす手だけで、
 これはリクエスト数が減ってスコアが下がる可能性がある
 （alp上、画像の3xxは0件＝ベンチは条件付きリクエストを送っていない）。
+
+---
+
+### 00:00〜00:20 キャッシュヘッダで帯域の壁を外す（最大の改善）
+
+`/image/` に `expires 1h; add_header Cache-Control "public";` を入れた。
+
+**340,404 → 758,615 (+122.9%)。** 単発として最大の改善。
+詳細と、危うく見送りかけた誤った推論は
+[docs/playbook/improvements/cache-headers.md](playbook/improvements/cache-headers.md) に独立して書いた。
+
+これで送出バイトが 52.7GB → 2.0GB になり、
+ボトルネックがネットワーク帯域からアプリCPUに戻った（app idle 23% → 0%）。
+
+以降の改善:
+
+| 変更 | スコア |
+| --- | ---: |
+| ユーザーキャッシュに account_name 索引 | 767,638 |
+| テンプレートのreflect呼び出しを事前計算に | 803,871 |
+
+### 00:15 プロセス別CPUを測れるようにした（重要）
+
+`top -bn1` は %CPU の差分が取れず全プロセス 0.0% になる。**使ってはいけない。**
+`pidstat` に切り替えて `measurements/<ts>/cpu-by-process.txt` に出す。
+
+```sh
+make bench   # 自動で取得される
+```
+
+初回の結果（2 vCPU = 合計200%）:
+
+| app | mysqld | nginx (worker×2) | memcached |
+| ---: | ---: | ---: | ---: |
+| 80.7% | 57.5% | 20.6% ×2 | 2.9% |
+
+**これでpprofの読み方が変わった。** pprof の cum% は「アプリ内の割合」であって
+「マシン全体の割合」ではない。アプリはマシン全体の約4割しか使っていない。
+
+### 00:20〜00:35 効かなかった3件
+
+[docs/playbook/improvements/negative-results.md](playbook/improvements/negative-results.md) に詳述。
+
+1. **Unixドメインソケット化** → 中立(-0.1%)。戻した
+2. **コメント取得のウィンドウ関数統合** → 悪化（DB総実行時間 62秒 → 84秒）。戻した
+3. **posts.html の手書きレンダラ** → 測定不能。
+   マイクロベンチでは 197µs → 11µs（17.7倍、alloc 3904→1）で確かに速く、
+   出力の完全一致も753,122リクエストで検証済み。
+   だが実負荷での比重は 7.3 CPU秒 / 120 CPU秒 = 約6% で、ノイズ幅(±7%)より小さかった。
+   **残してある**（正しさは検証済みで、理論上は+5〜6%）。
+
+出力の完全一致を確認するツールを追加した。テンプレートに触るなら必ず通すこと。
+
+```sh
+make html-save    # 変更前
+make deploy
+make html-check   # 変更後（代表5経路をdiff）
+```
+
+### 00:29〜01:00 連続実行でスコアが半減する問題（**未解決**）
+
+再起動試験のあと複数回計測したところ、**2回目以降が必ず壊れる**ことが分かった。
+
+| | スコア | fail |
+| --- | ---: | ---: |
+| 1回目（間隔を空けたあと） | 869,580 | **0** |
+| 2回目（直後） | 483,262 | **7,383** |
+| 3回目（直後） | 468,992 | **7,616** |
+
+失敗メッセージは `リクエストに失敗しました (GET /)` など**接続レベルの失敗**。
+
+#### 潰した仮説（すべて否定された）
+
+| 仮説 | 実測 | 判定 |
+| --- | --- | --- |
+| ディスク枯渇 | ベンチ中ずっと 1.8〜2.0GB 空き | ✗ |
+| EC2の帯域シェーピング | `bw_in/out_allowance_exceeded` が**まったく増えない** | ✗ |
+| InnoDBのパージ遅延 | `History list length` = 0 | ✗ |
+| アプリのリーク | goroutine 35 / RSS 49MB / fd 39 / MySQL接続 12 | ✗ |
+| nginx/アプリのエラー | error.log も journal も空、5xx ゼロ | ✗ |
+
+#### 見つかって直した実問題（ただしこれだけでは解決しなかった）
+
+**memcached の枯渇。**
+
+```
+limit_maxbytes  67,108,864   (64MB)
+bytes           63,506,336   (95%まで使用)
+evictions           72,396   <- セッションが追い出されている
+cmd_set            446,138   <- 1ベンチだけでこの量
+```
+
+`GET /initialize` はDBを初期化するが memcached は初期化しないため、
+実行をまたいでセッションが積み上がる。しかも**1ベンチだけで63.5MB使う**ので
+そもそも上限が足りていない。
+
+対処（コミット済み）:
+- `dbInitialize` で `memcacheClient.FlushAll()`
+- memcached の `-m` を 64 → 256
+- `etc/isu1/memcached/` を deploy の配布対象に追加
+
+**教訓: 「初期化」はDBだけではない。状態を持つミドルウェアを全部洗い出すこと。**
+
+ただしこれを直しても連続実行の失敗は再現した（eviction 0 の状態でも 6,976 fail）。
+
+#### 残っている仮説（未検証）
+
+**ベンチマーカー側のエフェメラルポート枯渇。**
+
+```sh
+ssh private-isu-2 'ss -s; ss -tan state time-wait | wc -l; sysctl -n net.ipv4.ip_local_port_range net.ipv4.tcp_tw_reuse'
+#   timewait 7638          <- ベンチ終了から数分経ってもこれだけ残っている
+#   32768 60999            <- 使えるポートは 28,231個
+#   2                      <- tcp_tw_reuse=2 はループバック限定。今回は効かない
+```
+
+1回のベンチで80万リクエスト以上を投げるので、TIME_WAIT がポート数に対して
+無視できない規模で残る。次のベンチがそれを掴めずに接続失敗している、という筋。
+
+**これはアプリの問題ではなく計測環境側の問題**である可能性が高い。
+検証は途中で打ち切った。
+
+#### 当面の計測プロトコル
+
+**単発のスコアを信じない。ベンチの間隔を空けて、fail=0 の回だけを採用する。**
+`success` だけ見て `fail` を見落とすと、この問題に気づけない
+（実際に一度見落とした）。
+
+---
+
+## まとめ（2026-08-21 01:00 時点）
+
+### 到達点
+
+**4,140 → 873,466（211倍）、fail=0、再起動試験合格。**
+競技サーバーは一貫してEC2 1台（`c7a.large`）でレギュレーション遵守。
+計測64回、コミット50件。すべての改善に `measurements/` の実測根拠がある。
+
+`fail=0` を確認できたスコアの上位:
+
+```
+873,466  872,962  872,523  869,639  869,635  869,580  869,401  865,046
+```
+
+### この作業で作ったもの
+
+| | |
+| --- | --- |
+| リポジトリ | `~/ghq/github.com/kyosu-1/private-isu-2026`（GitHubにpush済み） |
+| 計測改善ループ | `make bench` 一発でログ初期化→ウォームアップ→ベンチ→alp/slow/vmstat/pidstat収集→`scores/log.md`記録 |
+| 環境の完全復元 | `make setup` 一発、約3分 |
+| 本番用ドキュメント | `docs/playbook/`（計測・改善の定石・開始30分・終了1時間前・効かなかったこと） |
+| Claude Code スキル | `.claude/skills/tuning-isucon/`（スキル有無のA/Bを取って作成） |
+| isuenv への機能追加 | `--bench` / `--bench-instance-type`（PR #8、v0.4.0） |
+
+### 環境を落とすとき / 再開するとき
+
+手順は [README.md](../README.md) の「再開する」に書いた。要点だけ:
+
+```sh
+# 落とす
+make down
+AWS_PROFILE=personal isuenv list   # 空であることを確認
+
+# 再開する
+AWS_PROFILE=personal isuenv up private-isu --nodes 1 --bench --ttl 6h
+ssh private-isu-2 'sudo systemctl disable --now isu-ruby nginx mysql memcached'
+make hosts && make setup
+ssh private-isu-1 'sudo systemctl restart mysql'
+make bench      # fail=0 で85万点前後なら復元成功
+```
+
+TTLを付けているので落とし忘れても自動でterminateされるが、**明示的に落とすこと。**
+
+### 次にやるなら
+
+1. **連続実行で壊れる問題の決着**（上記「未解決」）。
+   ベンチ機の TIME_WAIT とスコアの相関を取るところで打ち切っている。
+   これが解けないと、複数回計測して中央値を取る運用にできない。
+2. **アプリCPUの残り**。プロセス別CPUは app 80.7% / mysqld 57.5% / nginx 20.6%×2。
+   まだアプリが最大なので、レンダリング以外の削りしろを探す余地はある。
+3. **3台構成の練習**（レギュレーション外と明記して別ブランチで）。
+   `isuenv up private-isu --nodes 3 --bench` で作れる。
