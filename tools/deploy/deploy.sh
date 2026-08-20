@@ -42,6 +42,9 @@ for HOST in "${HOSTS[@]}"; do
   if [ -d "$hostdir/mysql" ]; then
     rsync -az --rsync-path="sudo rsync" "$hostdir/mysql/" "$HOST:/etc/mysql/"
   fi
+  if [ -d "$hostdir/memcached" ]; then
+    rsync -az --rsync-path="sudo rsync" "$hostdir/memcached/" "$HOST:/etc/"
+  fi
   if [ -d "$hostdir/systemd" ]; then
     rsync -az --rsync-path="sudo rsync" "$hostdir/systemd/" "$HOST:/etc/systemd/system/"
   fi

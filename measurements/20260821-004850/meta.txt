@@ -1,0 +1,6 @@
+timestamp : 20260821-004850
+commit    : 4bc7403  docs: LICENSE を追加する（上流 private-isu の MIT 表示を同梱）
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 15 files uncommitted

@@ -1,0 +1,3 @@
+Warning: Permanently added '57.183.37.219' (ED25519) to the list of known hosts.
+lo: 38275240083 38275240083
+enp39s0: 22906671021 31216181905

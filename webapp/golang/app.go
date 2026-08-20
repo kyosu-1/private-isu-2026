@@ -111,6 +111,19 @@ func dbInitialize(ctx context.Context) {
 	if err := reloadUserCache(ctx); err != nil {
 		log.Print(err)
 	}
+
+	// セッションストア(memcached)も初期化する。
+	//
+	// DBだけ初期化してmemcachedを放置すると、前回までのセッションが積み上がって
+	// 上限(64MB)に張り付き、eviction でログイン中のセッションが消える。
+	// 実測: 1ベンチだけで cmd_set 446,138 / bytes 63.5MB / evictions 72,396。
+	// 消えたセッションはシナリオを途中で壊し、「リクエストに失敗しました」が
+	// 数千件出てスコアが半減した (869,580 -> 483,262、fail 0 -> 7,383)。
+	//
+	// 初期化後のセッションはどれも意味を持たないので、捨てて問題ない。
+	if err := memcacheClient.FlushAll(); err != nil {
+		log.Print(err)
+	}
 }
 
 func tryLogin(ctx context.Context, accountName, password string) *User {
