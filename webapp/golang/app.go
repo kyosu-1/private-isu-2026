@@ -756,7 +756,11 @@ func getPostsID(w http.ResponseWriter, r *http.Request) {
 	}
 
 	results := []Post{}
-	err = db.SelectContext(ctx, &results, "SELECT * FROM `posts` WHERE `id` = ?", pid)
+	// SELECT * にすると imgdata(mediumblob, 平均320KB) まで読んでしまう。
+	// 画像はファイル配信に切り替えたのでこのハンドラでは一切使わない。
+	// 必要な列だけ取る。
+	err = db.SelectContext(ctx, &results,
+		"SELECT `id`, `user_id`, `body`, `mime`, `created_at` FROM `posts` WHERE `id` = ?", pid)
 	if err != nil {
 		log.Print(err)
 		return
