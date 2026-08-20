@@ -1,0 +1,6 @@
+timestamp : 20260820-230003
+commit    : 1eadfc2  chore: ベンチマーカー側のリソースとネットワーク転送量も記録する
+app       : private-isu-1 (10.100.0.244)
+bench     : private-isu-4
+note      : 
+dirty     : 22 files uncommitted

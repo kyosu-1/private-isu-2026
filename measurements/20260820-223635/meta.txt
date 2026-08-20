@@ -1,0 +1,6 @@
+timestamp : 20260820-223635
+commit    : 47d734e  perf: 一覧クエリをSTRAIGHT_JOINにして早期打ち切りさせる
+app       : private-isu-1 (10.100.0.244)
+bench     : private-isu-4
+note      : 
+dirty     : 6 files uncommitted

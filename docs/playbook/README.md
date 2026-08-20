@@ -36,11 +36,15 @@ make deploy && make bench   # 上がれば継続、下がれば git revert
 | 4 | 画像をファイル化しnginx配信 | 38090 → **50489** | **+32.6%** | [improvements/static-files.md](improvements/static-files.md) |
 | 5 | fork/exec のハッシュ計算をやめる | 75586 → **84487** | **+11.8%** | [improvements/templates.md](improvements/templates.md) |
 | 6 | 一覧をJOIN+LIMITに（全件取得をやめる） | 36013 → **38061** | +5.7% | [improvements/n-plus-one.md](improvements/n-plus-one.md) |
-| 7 | nginxチューニング（静的直配信/keepalive等） | 185773 → **193350** | +4.1% ※fail=1 | [improvements/static-files.md](improvements/static-files.md) |
-| 8 | テンプレートの起動時parse | 38061 → **39072** | +2.7%（ノイズ幅内） | [improvements/templates.md](improvements/templates.md) |
+| 7 | `SELECT *` をやめてBLOBを読まない | 195249 → **204414** | +4.7% | [improvements/static-files.md](improvements/static-files.md) |
+| 8 | nginxチューニング | 185773 → **193350** | +4.1% ※fail=1 | [improvements/static-files.md](improvements/static-files.md) |
+| 9 | `interpolateParams` + コネクションプール | 204414 → **212264** | +3.8% | [improvements/templates.md](improvements/templates.md) |
+| 10 | `/initialize` の重い処理を非同期に | 189038 → **195249** | +3.3% | [improvements/static-files.md](improvements/static-files.md) |
+| 11 | テンプレートの起動時parse | 38061 → **39072** | +2.7%（ノイズ幅内） | [improvements/templates.md](improvements/templates.md) |
 
-**ベースライン 4140 → 185773（fail=0の最新記録）で x44.9。**
-**うち #1〜#4 の4手だけで x12.2 → x40.9 を説明できる。大きい順にやる。**
+**ベースライン 4140 → 212264 で x51.3。**
+**うち #1〜#4 の4手だけで x40.9 を説明できる。大きい順にやる。**
+**#7以降は全部 +5%未満＝ノイズ幅（±7%）の中。積み上げる価値はあるが、順番を間違えてはいけない。**
 
 ## 事故から学んだこと（同じ罠を踏まないため）
 

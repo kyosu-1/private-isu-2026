@@ -1,0 +1,6 @@
+timestamp : 20260820-225022
+commit    : 31204bd  fix: GET /initialize が10秒制限に近づかないよう画像削除を非同期にする
+app       : private-isu-1 (10.100.0.244)
+bench     : private-isu-4
+note      : 
+dirty     : 13 files uncommitted

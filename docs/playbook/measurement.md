@@ -12,12 +12,14 @@
 | エンドポイント別の時間配分 | alp（nginx LTSVログ） | `measurements/<ts>/alp.txt` | **どのURIを直すか** |
 | クエリ別の時間配分 | pt-query-digest（MySQLスロークエリ） | `measurements/<ts>/slow.txt` | **どのクエリを直すか** |
 | アプリ内部の時間配分 | pprof（Goのみ） | 都度取得 | **アプリのどの関数を直すか** |
+| クエリの実行計画 | EXPLAIN / EXPLAIN ANALYZE | 都度取得 | **なぜそのクエリが遅いか** |
 | マシンの飽和点 | vmstat / top | `measurements/<ts>/vmstat.txt` `top.txt` | **CPUかIOかメモリか** |
+| ディスク残量 | `df -h /` | 都度確認 | **競技を続けられるか** |
 
 この4つを1コマンドで全部取る。
 
 ```sh
-make bench            # ログ初期化 → ベンチ → alp/slow/vmstat/top収集 → scores/log.md 追記
+make bench            # ログ初期化 → ウォームアップ → ベンチ → alp/slow/vmstat/top収集 → scores/log.md 追記
 make bench "メモ"      # メモ付き（何を試したかを meta.txt に残す）
 ```
 
@@ -27,6 +29,8 @@ make bench "メモ"      # メモ付き（何を試したかを meta.txt に残�
 make analyze          # alp + slow + プロセス別CPU をその場で表示
 make alp              # alpだけ
 make slow             # pt-query-digestだけ
+
+./tools/analyze/explain.sh "SELECT ..."    # EXPLAIN と EXPLAIN ANALYZE をまとめて出す
 ```
 
 ### 読む順序（固定。迷わないためにこの順から動かさない）
@@ -34,7 +38,9 @@ make slow             # pt-query-digestだけ
 1. `score.json` の `fail` を見る。**`fail > 0` なら性能の話は全部後回し**、まず落ちている原因を潰す。
 2. `alp.txt` の SUM 最上位。ここが全体の時間の大半を持っている。
 3. その URI が DB で詰まっているのか（`slow.txt`）、アプリで詰まっているのか（pprof）を切り分ける。
-4. `vmstat.txt` で「そもそも何が飽和しているか」を確認して、上の判断と矛盾していないか見る。
+4. DBなら、**そのクエリの `EXPLAIN ANALYZE` を見る**。「インデックスがある」と「使われている」は別。
+5. `vmstat.txt` で「そもそも何が飽和しているか」を確認して、上の判断と矛盾していないか見る。
+6. `df -h /` を見る。**容量切れはどの計測にも出ないまま競技を終わらせる。**
 
 ---
 
@@ -146,6 +152,34 @@ examine/sent は約2でインデックスは効いている。**問題は 9.77k�
 アプリは先頭20件しか使わない。→ **LIMIT と WHERE をSQLに移す**。
 → [improvements/n-plus-one.md](improvements/n-plus-one.md)
 
+### Rows sent は少ないのに Rows examine が万単位 → **実行計画が悪い**
+
+```
+SELECT p.id, ... FROM posts p JOIN users u ON p.user_id = u.id
+  WHERE u.del_flg = 0 ORDER BY p.created_at DESC LIMIT 20
+    Rows sent     20
+    Rows examine  10.67k        -> 比 533 : 1
+```
+
+**「`LIMIT 20` が付いているのに1万行読んでいる」＝ LIMITが効いていない。**
+インデックスはある。使われていないだけ。**ここでEXPLAINに降りる。**
+
+```sh
+./tools/analyze/explain.sh "SELECT p.id, p.user_id, p.body, p.mime, p.created_at \
+  FROM posts p JOIN users u ON p.user_id = u.id WHERE u.del_flg = 0 \
+  ORDER BY p.created_at DESC LIMIT 20"
+```
+
+- **`EXPLAIN`** = MySQLが選んだ「計画」。`key`（使うインデックス）、`rows`（見積り行数）、`Extra` の `Using filesort` / `Using temporary` を見る。
+- **`EXPLAIN ANALYZE`** = **実際に実行した結果**。`actual time=...` と `actual rows=...` が出る。**見積りではなく実測なのでこちらが正**。
+
+このケースでは `users` が駆動表に選ばれており、
+`users 全1222行 → posts 9961行を結合 → 全件ソート → LIMIT 20` で **20.8ms** かかっていた。
+`STRAIGHT_JOIN` で `posts` を駆動表に固定したら **0.098ms（213倍）**。
+→ [improvements/n-plus-one.md](improvements/n-plus-one.md) の B節
+
+**規則: `Rows examine` が「LIMITの値」ではなく「テーブルの行数」に近いなら、必ず `EXPLAIN ANALYZE` を打つ。**
+
 ### Rows sent=1 / examine=1 なのに遅いときはBLOB
 
 ```
@@ -179,6 +213,29 @@ slow: SELECT * FROM posts WHERE id = ?  Calls = 22118
 - `slow.txt` には **画像INSERTの生バイナリが混ざる**。`grep` / `awk` が multibyte エラーで落ちるので、`grep -an` で行番号を出してから `sed -n 'A,Bp'` で切り出す。
 - `alp.txt` / `slow.txt` の1行目に ssh の `Warning: Permanently added ...` が入る（スクリプトが `2>&1` で取っているため）。無視してよい。
 - `long_query_time=0`（全クエリ記録）は**それ自体が重い**。最終スコアを狙うベンチの前に必ず `make measure-off`。
+
+### 計測そのものが壊れる罠（実際に1サイクル溶かした）
+
+**ミドルウェアを再起動した直後にベンチを回すと、`pass:false`（スコア0）になることがある。**
+
+実例（`measurements/20260820-224116`）: MySQLの設定変更で `systemctl restart mysql` した後、
+**Goアプリのコネクションプールに死んだ接続が残っていた**。
+ベンチの最初のリクエストである `GET /initialize` がその接続を掴んで失敗し、
+`{"pass":false,"score":0,"messages":["初期化リクエストに失敗しました"]}` になった。
+**設定自体は正しかったのに、1サイクル（数分）を無駄にした。**
+
+**対策（`tools/bench/run.sh` に組み込み済み）: ベンチの前にウォームアップして疎通を確認する。**
+
+```sh
+for path in / /initialize; do
+  code="$(ssh "$APP" "curl -s -o /dev/null -w '%{http_code}' http://localhost$path")"
+  [ "$code" = "200" ] || { echo "ウォームアップ失敗。ベンチを中止" >&2; exit 1; }
+done
+```
+
+死んだ接続を追い出す効果と、**壊れた状態でベンチを回さない**効果の両方がある。
+
+**規則: ミドルウェア（MySQL/nginx/memcached）を再起動したら、アプリも再起動してからベンチする。**
 
 ---
 
@@ -269,12 +326,22 @@ grep -E '^[ 0-9]' measurements/<ts>/vmstat.txt | \
 
 | 計測 | スコア | us | sy | id | wa | 読み |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| 20260820-221049（インデックス前） | 4423 | **90.8** | 2.3 | 6.7 | 0.4 | **完全なCPUバウンド(計算)**。`r` が10〜14に張り付き。MySQLがフルスキャンでCPUを焼いていた |
-| 20260820-221411（インデックス後） | 36013 | 50.7 | **31.7** | 16.5 | 1.6 | usが半減、代わりに**syが31%**。ボトルネックが「計算」から「syscall（画像の往復）」へ移動 |
-| 20260820-222724（画像ファイル化後） | 50489 | 55.0 | 26.2 | 16.2 | 3.0 | idが16%残る。**マシンはまだ余裕がある** → 次は並列度・アプリ側 |
+| `221049` インデックス前 | 4423 | **90.8** | 2.3 | 6.7 | 0.4 | **完全なCPUバウンド(計算)**。`r` が10〜14に張り付き。MySQLがフルスキャンでCPUを焼いていた |
+| `221411` インデックス後 | 36013 | 50.7 | **31.7** | 16.5 | 1.6 | usが半減、代わりに**syが31%**。ボトルネックが「計算」から「syscall（画像の往復）」へ移動 |
+| `222724` 画像ファイル化後 | 50489 | 55.0 | 26.2 | 16.2 | 3.0 | syが下がった。`id` が16%残る＝**マシンはまだ余裕がある** |
+| `223147` N+1解消後 | 75586 | **59.9** | 23.4 | 15.6 | 1.4 | usが再上昇。**残っているCPUの使い道が「重いJOIN」と「fork/exec」** |
+| `223357` fork/exec廃止後 | 84487 | **63.3** | 20.0 | 15.8 | 1.4 | syがさらに下がった（プロセス起動が消えた） |
+| `223635` STRAIGHT_JOIN後 | 169403 | **34.1** | 31.1 | 21.5 | **13.4** | **usが半減し `wa` が13%に。CPUバウンドからIOバウンドへ転換した** |
+| `224430` nginxチューニング後 | 193350 | 33.5 | 28.7 | 22.9 | **15.2** | `wa` 15%。**次に効くのはディスクI/O側**（binlog・redo・ページキャッシュ） |
 
-**重要な読み: `id` が16%も余っているのにスコアが頭打ち＝マシンではなく構造が律速。**
-この段階で `innodb_buffer_pool_size` を触っても無駄。alp の SUM 上位（`GET /`）の中身を直すのが正しい。
+**読み方の実例:**
+
+1. **`id` が余っているのにスコアが頭打ち（`222724`）→ マシンではなく構造が律速。**
+   この段階で `innodb_buffer_pool_size` を触っても無駄。alp の SUM 上位（`GET /`）の中身を直すのが正しい。
+   実際、次の2手（N+1解消・STRAIGHT_JOIN）で 50489 → 169403 になった。
+2. **`us` が半減して `wa` が跳ねた（`223635`）→ ボトルネックが CPU から ディスク に移った。**
+   ここで初めてミドルウェア（binlog・redoログ・バッファプール）を触る番が来る。
+   **順序を逆にすると、CPUで詰まっている状態でディスク設定をいじることになり、何も変わらない。**
 
 ### top の罠（この環境で実際に踏んだ）
 
@@ -302,7 +369,7 @@ ssh private-isu-1 'top -bn2 -d1 -o %CPU | tail -25'      # 2回サンプルし�
 | 観測 | 疑う | 打つ手 |
 | --- | --- | --- |
 | `"fail": N>0` | 機能が壊れた | **性能改善を全部止める。** 直前のコミットを revert して再現するか確認 |
-| `"pass": false` | 失格条件 | DOM構造の変化／`/initialize` 10秒超。revert |
+| `"pass": false` + `score:0` | 失格条件、または**計測環境の事故** | DOM構造の変化／`/initialize` 10秒超／**ミドルウェア再起動後の死んだコネクション**。まずウォームアップして再計測し、それでも落ちるなら revert |
 | スコアが前回比 ±7%以内 | **ノイズ** | 効果判定に使わない。同一コードで4140→4423(+6.8%)、無関係な変更で-2.5%の実績がある |
 
 ### alp.txt
@@ -327,7 +394,10 @@ ssh private-isu-1 'top -bn2 -d1 -o %CPU | tail -25'      # 2回サンプルし�
 | Rows examine ≒ テーブル全行数 | フルスキャン | 同上 |
 | Rows sent が数千〜万/call | 全件取得してアプリで捨てている | `WHERE`/`LIMIT` をSQLに移す → [n-plus-one.md](improvements/n-plus-one.md) |
 | Calls ÷ 該当URIのリクエスト数 ≧ 2 | **N+1** | IN句でまとめる / JOINする → [n-plus-one.md](improvements/n-plus-one.md) |
+| **Rows sent が LIMIT の値なのに Rows examine が万単位** | **実行計画が悪い（駆動表の選択ミス）** | **`EXPLAIN ANALYZE` を打つ。`STRAIGHT_JOIN` で駆動表を固定** → [n-plus-one.md](improvements/n-plus-one.md) |
 | Rows sent=1, examine=1 なのに R/Call が 1ms級 | **BLOB等の巨大カラムを `SELECT *` している** | 列を明示。画像はDBから出す → [static-files.md](improvements/static-files.md) |
+| `EXPLAIN` の `Extra` に `Using filesort` / `Using temporary` | ソート・一時テーブルが発生 | `ORDER BY` の列をインデックスに含める／駆動表を固定 |
+| **Profile 上位が INSERT に入れ替わった** | 読み取りは直り切った | 書き込み側へ（`binlog`、`innodb_flush_log_at_trx_commit`）。**ただし「再起動後にデータが残る」を壊さない範囲で** |
 | Query size が MB級 | ①BLOBのINSERT（画像投稿）②巨大な `IN (...)` をアプリで組み立てている | **Profile の該当クエリまで降りて、どちらか判別する。** この環境の max 1.19MB は `INSERT posts`（画像）で、全Query sizeの72%。②なら `COUNT`/`JOIN` でSQL側に寄せる |
 | `ADMIN PREPARE` が Calls 上位（実測: 206,478回 / 9.3秒 / 全体の4.5%） | prepared statement の作り直し | DSNに `interpolateParams=true`、クエリ本数そのものを減らす |
 | 上位が INSERT | 書き込み側 | `innodb_flush_log_at_trx_commit`、バルク化。**ただし「再起動後にデータが残ること」を壊さない範囲で** |
@@ -345,6 +415,8 @@ ssh private-isu-1 'top -bn2 -d1 -o %CPU | tail -25'      # 2回サンプルし�
 | `b` が積み上がる | IO待ち行列 | ディスク |
 | `id` が10%以上余る | **マシンは飽和していない** | 並列度が上がらない理由を探す（プール上限／`worker_connections`／ロック／**ベンチ側の飽和**） |
 | `free` が減り `buff/cache` が増える | 正常（ページキャッシュ） | ただし画像をファイル化した後は `df -h /` でディスク残量も見る |
+| `bo`（block out）が突発的に跳ねて `wa` が瞬間的に20%超 | チェックポイント集中・binlog の fsync | `innodb_redo_log_capacity`、`skip_log_bin`（**1台構成でレプリカが無い場合のみ**） |
+| `wa` が回を追うごとに増える | データが増えてページキャッシュに乗り切らなくなった | `df -h /` と `free -h` を確認。不要ファイルを消す |
 
 ### top（ベンチ走行中に取ったもの）
 

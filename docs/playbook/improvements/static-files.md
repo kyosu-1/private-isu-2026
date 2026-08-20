@@ -147,23 +147,104 @@ func saveImageFile(id int, mime string, data []byte) error {
 - **`/etc/nginx` の変更を必ずローカルgit（`etc/isu1/nginx/`）に入れる。** サーバー上で直接書いたものは `make deploy` で上書きされて消える。
 - **`make restart-test` を必ず通す**（再起動 → サービス起動 → ベンチ）。
 
-### (4) `/initialize` との関係（このリポジトリに残っている既知のリスク）
+### (4) `/initialize` で「消す側」も実装する（**実際にディスクが85%まで埋まった**）
 
-`dbInitialize` は `DELETE FROM posts WHERE id > 10000` を実行するが、**書き出したファイルは消していない**。
+`dbInitialize` は `DELETE FROM posts WHERE id > 10000` を実行するが、**書き出したファイルは消えない**。
 
-- 影響の評価: MySQL 8.0 の AUTO_INCREMENT は再起動をまたいで永続化されるためIDは再利用されにくく、
-  さらに `postIndex` は投稿のたびに `saveImageFile` で**同じパスを上書き**する。よって「別の投稿の画像が返る」事故は起きない。
-- **残るリスク**: 削除済みID（`id > 10000`）に対するGETが、本来404であるべきところで古いファイルを200で返す。
-- **対策（採用するなら計測してから）**: `dbInitialize` に `id > 10000` のファイル削除を足す。
-  `/initialize` は10秒以内に終わる必要があるので、**削除に時間がかかっていないかを毎回確認する**
-  （実測: `20260820-222724` の `GET /initialize` は 0.306秒。上限10秒に対して十分余裕がある）。
+**実際に起きたこと**: ベンチ1回で1000件以上が投稿されるため、ベンチを回すたびに画像ファイルが積み上がり、
+**15GBのディスクが85%まで埋まって、あと数回で競技続行不能になる**状態になった（`f63f90e`）。
 
-### (5) ディスク容量
+**対策**（`app.go` の `cleanupImageFiles`、`getInitialize` から呼ぶ）:
+
+```go
+// 初期データの範囲外(id > 10000)の画像と、書きかけの一時ファイルを消す。
+// 消すのは「既に消えた投稿の画像」だけなので採点に影響しない。
+func cleanupImageFiles() {
+    entries, err := os.ReadDir(imageDir)
+    if err != nil { return }
+    for _, e := range entries {
+        name := e.Name()
+        if strings.HasPrefix(name, ".tmp-") {          // 書きかけも掃除する
+            os.Remove(filepath.Join(imageDir, name)); continue
+        }
+        id, err := strconv.Atoi(strings.TrimSuffix(name, filepath.Ext(name)))
+        if err != nil { continue }
+        if id > 10000 { os.Remove(filepath.Join(imageDir, name)) }
+    }
+}
+```
+
+**注意点:**
+
+- **`/initialize` は10秒以内**。ファイル削除を足したら所要時間を毎回確認する
+  （実測: `20260820-222724` で 0.306秒。1万ファイルの `ReadDir` + 削除でも余裕がある）。
+- 消すのは**DBから消えたID（`id > 10000`）だけ**。初期データ（`id <= 10000`）を消すと画像が返らなくなる。
+- **`df -h /` を計測のたびに見る。** 「ファイル化」は容量と引き換えの最適化であり、
+  容量が尽きた瞬間にMySQLごと死ぬ。**slow.txt にもalpにも出てこない死に方**なので、意識して見に行くしかない。
+
+**続き: この掃除処理が今度は10秒制限に近づいた（`31204bd`、189038 → 195249）**
+
+`measurements/20260820-224754/alp.txt` で **`GET /initialize` が最大 4.016秒**になった（初期状態は0.013秒）。
+1300件の `unlink` を同期実行していたため。**10秒を超えるとスコアが無効。**
+
+```go
+// 削除対象の一覧は「同期的に」確定させ、unlink だけを非同期にする
+targets := collectObsoleteImages()   // 同期
+go func() { for _, p := range targets { os.Remove(p) } }()   // 非同期
+```
+
+**ここを間違えると失格する:**
+
+> **一覧を非同期側で数え直してはいけない。**
+> ベンチ開始直後に投稿された画像まで `id > 10000` に該当して消してしまい、
+> **POST直後のGETが404になって採点条件違反になる。**
+
+「非同期にしてよいのは、**対象が確定した後の実行だけ**」。判定を非同期側に持ち込まない。
+
+### (5) 一時ファイル名は**呼び出しごとに一意**でなければならない（**fail=1 を出した実際のバグ**）
+
+```go
+// ダメな例（実際にベンチを落とした）
+tmp := fmt.Sprintf("%s.tmp%d", p, os.Getpid())    // PIDはプロセス内で常に同じ
+```
+
+**何が起きたか**: 同じ画像IDへの保存が並行すると、両者が**同じ一時ファイル**を掴む。
+先に `rename` した方が勝ち、後続は `ENOENT`（no such file or directory）で失敗する。
+`postIndex` ではその失敗が「レスポンスを何も書かずに `return`」になり、302を返さないため
+
+```
+リダイレクト先URLが正しくありません: expected '^/posts/\d+$', got '/' (POST /)
+```
+
+という **`fail=1`** になった（`measurements/20260820-224430`、alp の `POST /` に 2XX が1件だけ混ざっているのが痕跡）。
+**POSTの失敗は大幅な減点対象**なので、これは1件でも許容できない。
+
+**正しい形:**
+
+```go
+f, err := os.CreateTemp(imageDir, ".tmp-")   // 名前の一意性はOSが保証する
+if err != nil { return err }
+tmp := f.Name()
+defer os.Remove(tmp)                          // rename 成功後は既に無いので害はない
+if _, err := f.Write(data); err != nil { f.Close(); return err }
+if err := f.Close(); err != nil { return err }
+if err := os.Chmod(tmp, 0o644); err != nil { return err }  // CreateTemp は 0600 で作る
+return os.Rename(tmp, p)                      // 既存ファイルがあっても上書きで成功する
+```
+
+**教訓:**
+
+- **`os.Getpid()` は一意性の担保にならない。** 一意にしたいなら `os.CreateTemp`。
+- **`CreateTemp` は 0600 で作る。** `Chmod` しないと nginx（www-data）が読めず404になる。
+- **エラーを握りつぶさず、かつレスポンスを必ず書く。** 「何も書かずに return」は 200 になり、ベンチが期待する302と食い違う。
+- **この種のバグは負荷をかけないと出ない。** `fail=1` を「たまたま」で流さず、必ず原因を突き止める。
+
+### (6) ディスク容量
 
 画像の実体は1GB超（`tools/deploy/deploy.sh` のコメント）。`make dump-images` は最後に `du -sh` と `df -h /` を出す。
 **書き出し後に残容量を必ず見る。** 溢れるとMySQLごと死ぬ。
 
-### (6) デプロイで消さない
+### (7) デプロイで消さない
 
 `public/image/` は**サーバー側にしか存在しない実体**（gitに入れない）。
 `tools/deploy/deploy.sh` は `rsync --delete --exclude='image/'` で除外している。
@@ -206,52 +287,103 @@ func saveImageFile(id int, mime string, data []byte) error {
 `wa` が 1.9% → 3.0% に増えているのは、画像をページキャッシュ経由でディスクから読むようになったため。この程度なら問題ない。
 `id` が16%残っている＝**まだマシンは飽和していない**。
 
-### 次のボトルネック
+### 次のボトルネック（ボトルネックは潰すたびに移動する）
 
 After の slow 1位は `SELECT ... FROM posts p JOIN users u ...`（`GET /` の一覧）で **127.6秒 / 全体の62.3%**。
-alp 1位も `GET /` で SUM 281秒。→ 次に見るのは [n-plus-one.md](n-plus-one.md) の「JOINが1万行走査している」件。
+alp 1位も `GET /` で SUM 281秒。
+→ 実際に次に効いたのは [n-plus-one.md](n-plus-one.md) の **N+1解消（+49.7%）→ `STRAIGHT_JOIN`（+100.5%）** だった。
 
 ---
 
-## 5. 同じ手が使える他の対象（このリポジトリでは未着手）
+## 5. 同じ手を css/js/favicon にも適用する（`54f32c9` / 185773 → 193350、+4.1%）
 
-`measurements/20260820-222724/alp.txt` より、**css/js/favicon がまだアプリ（Goの `http.FileServer`）を経由している**:
+### 根拠
+
+`measurements/20260820-224223/alp.txt`:
 
 ```
-| 5914 | GET | /js/.+       | SUM 11.965 |
-| 2957 | GET | /css/.+      | SUM  4.672 |
-| 2957 | GET | /favicon.ico | SUM  4.644 |
+| 14980 | GET | /js/.+       | SUM 10.644 |
+|  ---- | GET | /css/.+      |            |
+|  ---- | GET | /favicon.ico |            |
 ```
 
-合計約21秒。nginxで直接返せば消える。`etc/isu1/nginx/sites-available/isucon.conf` に追記する形:
+1ベンチ（60秒）で **css/js/favicon が約29,000リクエスト（全体の17%）**。
+画像を除いた「アプリに来る可能性のあるリクエスト」で見れば**約3割**がこれ。
+実体は 1.5〜1.9KB の静的ファイルなのに、**全部 Goアプリ（`http.FileServer`）までプロキシされていた**。
+
+### 直した形（`etc/isu1/nginx/sites-available/isucon.conf`）
 
 ```nginx
-location ~ ^/(css|js|img)/ {
-  root /home/isucon/private_isu/webapp/public/;
-  expires 1h;
-}
-location = /favicon.ico {
-  root /home/isucon/private_isu/webapp/public/;
-  expires 1h;
-}
+# root からそのまま返す。location ブロックは空でよい（root は server で指定済み）
+location /css/ { }
+location /js/  { }
+location /img/ { }
+location = /favicon.ico { log_not_found off; }
 ```
 
-**注意: JS/CSSの内容は変更禁止**なので、minify や結合はしない。**返す経路だけ変える。**
-`expires` によるキャッシュヘッダ追加はレスポンスボディを変えないので許容範囲だが、
-**ベンチが更新を検知できなくなる副作用があり得る**ので、入れたら必ず `fail=0` を確認する。
+**レギュレーション: 配信元を変えるだけで JS/CSS の内容は1バイトも変えていない。**
+（内容の変更は失格。**minify・結合・gzip圧縮率の変更のようなことは絶対にしない**）
 
----
+### 同時に入れた nginx チューニング（すべて計測が根拠）
+
+| 設定 | 根拠 | 効果 |
+| --- | --- | --- |
+| `upstream app { keepalive 128; }` + `proxy_http_version 1.1` + `proxy_set_header Connection "";` | `sy` 31% の一因が毎リクエストの `127.0.0.1:8080` への connect/close | TCP接続の作り直しが消える |
+| `open_file_cache max=12000` / `errors off` | 画像1万ファイルへの `open/fstat/close` | syscallが消える。**`errors off` は必須**（404をキャッシュすると `try_files` の未書き出し画像がPOST直後に返らなくなる＝**採点条件違反**） |
+| `aio threads` | ワーカーが2本しかなく、1本がsendfileでブロックすると処理能力が半減 | ページキャッシュに無い画像でも止まらない |
+| `worker_rlimit_nofile 65535` / `worker_connections 4096` | 既定の1024fd・768接続では **too many open files で5xx（-10点）** | エラー由来の減点を防ぐ |
+| `proxy_buffers 8x32k` / `proxy_max_temp_file_size 0` / `client_body_buffer_size 2m` | レスポンスと画像アップロードをディスク一時ファイルに落とさない | 無駄なディスクI/Oが消える |
+| `access_log buffer=32k flush=1s` | 17万回の `write(2)` | 書き込み回数が1/100以下 |
+| `gzip_types` は**既定のまま** | 転送量の99.8%が圧縮済み画像 | **足すとCPU（既に飽和）を食うだけで有害** |
+
+### `Cache-Control` / `expires` を**あえて入れていない**理由
+
+**スコアは「成功したリクエスト数」で決まる。**
+アクセスログ上、画像の3xxは0件でベンチマーカーは条件付きリクエスト（`If-Modified-Since`）を使っていないので、
+**304で軽くなる余地が無い。** 一方、ベンチマーカーが `Cache-Control` を見て再取得をやめると、
+**リクエスト数が減ってそのままスコアが下がりうる。**
+
+→ **効果が読めないものは、単独で計測するまで入れない。** 「定石だから」で入れない。
+
+### 結果（実測）
+
+| 指標 | Before (`224223`) | After (`224430`) |
+| --- | ---: | ---: |
+| スコア | 185773 | **193350（+4.1%）** |
+| alp `GET /image/` COUNT | 108,241 | **110,357** |
+| alp `GET /` AVG | 0.007秒 | **0.006秒** |
+| `fail` | 0 | **1** ← nginxのせいではなく、[(5)の一時ファイル競合](#5-一時ファイル名は呼び出しごとに一意でなければならないfail1-を出した実際のバグ) |
+
+**+4.1% はノイズ幅（±7%）の中にある。** ミドルウェアのチューニングは**伸びが小さいのに事故率が高い**
+（この回で `fail=1`、直前の回で `pass:false`）。**アプリとクエリを直し切ってから、最後に触る。**
 
 ## チェックリスト
 
-- [ ] 画像のバイト列を一切変換していない
+**内容の同一性（失格に直結）**
+
+- [ ] 画像のバイト列を一切変換していない（リサイズ・再圧縮・形式変換なし）
 - [ ] 拡張子とMIMEの対応が `imageURL()` と一致している
-- [ ] 一時ファイル + `rename` で書いている（書きかけを配信しない）
+- [ ] JS/CSSは**配信元だけ**変え、内容（minify/結合含む）は変えていない
+- [ ] `gzip_types` に `image/*` を足していない
+
+**即時反映（採点条件）**
+
+- [ ] `postIndex` がレスポンスを返す**前に**同期でファイルを書いている
 - [ ] `try_files $uri @app` でフォールバックがある
-- [ ] `postIndex` がレスポンス前に同期でファイルを書いている
+- [ ] `open_file_cache` に `errors off` を付けている（404をキャッシュさせない）
 - [ ] `imgdata` をDBから消していない
-- [ ] nginx設定を `etc/isu1/nginx/` に入れて `make deploy` で配る形にした
-- [ ] `make dump-images` の `df -h /` で残容量を確認した
-- [ ] `deploy.sh` の `--exclude='image/'` が生きている
-- [ ] `make restart-test` が通る
+
+**並行性**
+
+- [ ] 一時ファイル名が `os.CreateTemp` で**呼び出しごとに一意**
+- [ ] `CreateTemp` の 0600 を `Chmod 0644` に直している（nginxが読めるように）
+- [ ] 失敗パスでも必ずレスポンスを書いている（302を落とさない）
+
+**容量と再起動**
+
+- [ ] `/initialize` が `id > 10000` の画像と `.tmp-*` を掃除している
 - [ ] `GET /initialize` が10秒以内（実測 0.306秒）
+- [ ] `make dump-images` / 計測のたびに `df -h /` で残容量を確認した
+- [ ] `deploy.sh` の `--exclude='image/'` が生きている
+- [ ] nginx設定を `etc/isu1/nginx/` に入れて `make deploy` で配る形にした
+- [ ] `make restart-test` が通る

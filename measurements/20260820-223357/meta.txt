@@ -1,0 +1,6 @@
+timestamp : 20260820-223357
+commit    : c4f721d  perf: digest() のfork/execをやめてGoのcrypto/sha512にする
+app       : private-isu-1 (10.100.0.244)
+bench     : private-isu-4
+note      : 
+dirty     : 4 files uncommitted

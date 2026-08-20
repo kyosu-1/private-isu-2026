@@ -122,14 +122,97 @@ make bench
 
 ---
 
+## 実際に起きた事故と、その場での対処（この環境の実例）
+
+**残り1時間で同じことが起きたら、以下をそのまま使う。**
+
+### 事故1: スコアが突然 0 になった（`pass:false`）
+
+```
+{"pass":false,"score":0,"success":0,"fail":0,"messages":["初期化リクエストに失敗しました"]}
+```
+
+**原因**: MySQLの設定変更で `systemctl restart mysql` した後、
+Goアプリのコネクションプールに**死んだ接続**が残っていた。
+ベンチ最初の `GET /initialize` がそれを掴んで失敗した。**設定自体は正しかった。**
+
+**対処（この順に）:**
+
+```sh
+# 1. アプリを再起動して死んだ接続を捨てる
+ssh private-isu-1 'sudo systemctl restart isu-go'
+
+# 2. 手で疎通を確認する。200でなければベンチを回してはいけない
+ssh private-isu-1 '
+  curl -s -o /dev/null -w "GET /           -> %{http_code}\n" http://localhost/
+  curl -s -o /dev/null -w "GET /initialize -> %{http_code} (%{time_total}s)\n" http://localhost/initialize
+'
+
+# 3. 通ったら再計測
+make bench
+```
+
+**教訓: `pass:false` を見たら、まず「変更が悪い」ではなく「状態が悪い」を疑う。**
+即revertする前に**1回だけ**アプリを再起動して再計測する。実例では再計測で 185773 が出た。
+
+### 事故2: `fail=1` が出た（POSTの失敗）
+
+```
+"messages":["リダイレクト先URLが正しくありません: expected '^/posts/\\d+$', got '/' (POST /)"]
+```
+
+**原因**: 画像保存の一時ファイル名が `<path>.tmp<pid>` で一意でなく、並行保存が `ENOENT` で衝突。
+`postIndex` がレスポンスを書かずに `return` し、302を返せなかった。
+
+**対処:**
+
+```sh
+# アプリのログを見る。エラーの実物が必ず出ている
+ssh private-isu-1 'sudo journalctl -u isu-go -n 200 --no-pager | grep -i "error\|no such file\|panic"'
+```
+
+実際にこう出ていた: `app.go:800 rename ../public/image/12767.png.tmp70816 -> no such file or directory`
+
+**教訓: `fail` のメッセージとアプリログを必ず突き合わせる。**
+**`fail=1` を「たまたま」で流さない。** POSTの失敗は大幅な減点対象で、
+負荷が上がるほど発生確率が上がる（＝本番のほうが悪化する）。
+
+### 事故3: ディスクが85%まで埋まった
+
+**原因**: `/initialize` が投稿を消しても、書き出した画像ファイルが残り続けた。
+ベンチ1回で1000件以上投稿されるため、回すたびに増える。
+加えて `binlog_format=ROW` により**1ベンチあたり約110MBのbinlog**が生成され、自動削除も効いていなかった。
+
+**対処:**
+
+```sh
+ssh private-isu-1 '
+  df -h /
+  sudo du -sh /home/isucon/private_isu/webapp/public/image /var/lib/mysql
+  ls -1 /var/lib/mysql/binlog.* 2>/dev/null | wc -l
+'
+# binlog を安全に消す（ファイルを rm しない。MySQLに消させる）
+ssh private-isu-1 'sudo mysql -e "PURGE BINARY LOGS BEFORE NOW();"'
+```
+
+**教訓: 容量切れは alp にも slow にも vmstat にも出ない。** `df -h /` を計測のたびに見る。
+**`rm` で binlog を直接消さない**（MySQLのインデックスと食い違って起動しなくなる）。
+
+---
+
 ## T-20 — スコアが不安定なときの判断基準
 
 ### 判断フローチャート
 
 ```
+pass:false（score 0）が出た？
+  YES -> まず「状態」を疑う。アプリを再起動 -> curl で200を確認 -> 再ベンチ（1回だけ）
+          それでも落ちるなら直前の変更を revert
+  NO  -> 次へ
+
 fail > 0 が1回でも出た？
-  YES -> 直前の変更を revert して再ベンチ。直っても直らなくても、その変更は捨てる。
-          revert しても出るなら、環境側を疑う（再起動して再ベンチ）
+  YES -> journalctl でアプリのエラーを確認する。原因が特定できないなら直前の変更を revert。
+          「たまたま」で流さない（負荷が上がるほど悪化する種類のバグが多い）
   NO  -> 次へ
 
 3回のスコアの最大と最小の差が ±10% 以内？

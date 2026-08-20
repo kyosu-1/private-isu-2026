@@ -108,6 +108,18 @@ ssh private-isu-1 "mysql -uisuconp -pisuconp isuconp -e 'EXPLAIN SELECT * FROM c
 
 `EXPLAIN` は `key` に張ったインデックス名、`rows` が小さい値、`Extra` に `Using filesort` が**無い**ことを見る。
 
+**より確実なのは `EXPLAIN ANALYZE`（実際に実行した時間と行数が出る）:**
+
+```sh
+./tools/analyze/explain.sh "SELECT * FROM comments WHERE post_id=1 ORDER BY created_at DESC LIMIT 3"
+```
+
+> **重要: 「インデックスがある」と「インデックスが使われている」は別。**
+> このリポジトリでは、インデックスを張り `LIMIT 20` も付けたのに、
+> オプティマイザが駆動表を間違えて **20行返すのに1万行走査していた**。
+> `STRAIGHT_JOIN` で駆動表を固定したら **84487 → 169403（+100.5%）**。
+> → [n-plus-one.md](n-plus-one.md) のB節。**JOINを含むクエリは必ず `EXPLAIN ANALYZE` まで見る。**
+
 ### レギュレーション上の扱い
 
 インデックスの作成・削除は**明示的に許可されている**（`docs/reference/public_manual.md`「DBスキーマの変更やインデックスの作成・削除」）。
@@ -161,6 +173,8 @@ InnoDBのデータファイルに永続化されるので**サーバー再起動
 **usが半減し、代わりにsyが31%に上がった。** ボトルネックが「MySQLの計算」から「syscall（画像を毎回DBから出してHTTPで返す往復）」へ移動した。
 → 次に打つ手が [static-files.md](static-files.md) だと、この時点で決まっている。
 
+**この1手だけでスコアの8割が決まる。** 迷ったら他の何よりも先にここをやる。
+
 ---
 
 ## 5. チェックリスト
@@ -172,3 +186,4 @@ InnoDBのデータファイルに永続化されるので**サーバー再起動
 - [ ] `make migrate` の最後のインデックス一覧に、張ったものが出ている
 - [ ] `make bench` 後の `slow.txt` で、対象クエリが Profile から消えた／順位が落ちた
 - [ ] **同じ `slow.txt` で INSERT/UPDATE が悪化していない**
+- [ ] **JOINを含むクエリは `EXPLAIN ANALYZE` で駆動表と実測時間まで確認した**

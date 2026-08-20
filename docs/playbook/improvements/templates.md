@@ -195,65 +195,87 @@ func digest(ctx context.Context, src string) string {
 **同じ処理を、プロセスを作らずにやるだけで6分の1。**
 `vmstat` の `sy`（system CPU）が高いときは、まずこれを疑う。
 
-### (c) prepared statement を毎回作っている
+### (c)(d) prepared statement とコネクションプール（**実施済み・+3.8%**）
 
-`measurements/20260820-222724/slow.txt`:
+`9b7136f`、204414 → **212264**、計測 `225529`。**2つ同時に入れた**（どちらも `database/sql` の往復回数の話なので）。
+
+**根拠:**
 
 ```
-#    4 0xDA556F9115773A1A99AA016...   9.3022  4.5% 206478 0.0000  ADMIN PREPARE
+slow.txt: ADMIN PREPARE が 111,256回/60秒 で DB時間の 10.5%
+SHOW GLOBAL STATUS: Connections=46,121 に対して Max_used_connections=30
 ```
 
-**20万回のPREPAREで9.3秒（DB時間の4.5%）。** DSNに `interpolateParams=true` を足すとPREPAREが消える。
+- **`database/sql` は `Query` のたびに PREPARE → EXECUTE → CLOSE の3往復をする。**
+  クライアント側で値を埋め込めば1往復で済む。
+- **`MaxIdleConns` の既定は2。** 接続がほぼ全部使い捨てになっていた（Connections 46,121 が証拠）。
 
 ```go
 cfg.Params = map[string]string{
     "charset":           "utf8mb4",
     "interpolateParams": "true",
 }
+// ...
+db.SetMaxIdleConns(96)
+db.SetMaxOpenConns(96)
 ```
 
-**担保**: プレースホルダをクライアント側で埋め込む方式に変わるので、**バイナリ（BLOB）を渡すINSERTの挙動を必ず確認する**
-（`postIndex` の `imgdata`）。投稿が壊れると失格級なので、入れたら `make bench` で `fail=0` と、投稿した画像が正しく表示されることを確認する。
+**担保:**
 
-### (d) コネクションプールが未設定
+- **エスケープはドライバが行う**ので、SQLインジェクションの経路は増えない。
+- **BLOBを渡すINSERT（`postIndex` の `imgdata`）が壊れないことを必ず確認する。** 投稿が壊れるのは失格級。
+- **`max_connections` の内側に収める。** MySQL側の既定は151なので96にした。超えると即エラー（5xx＝-10点）。
 
-`app.go` に `SetMaxOpenConns` / `SetMaxIdleConns` / `SetConnMaxLifetime` の指定が無い。
-`database/sql` の既定は `MaxIdleConns=2` なので、**毎リクエストでTCP接続と認証をやり直している可能性がある**。
+  ```sh
+  ssh private-isu-1 "mysql -e 'SHOW VARIABLES LIKE \"max_connections\"'"
+  ssh private-isu-1 "mysql -e 'SHOW GLOBAL STATUS LIKE \"Max_used_connections\"'"
+  ```
 
-```go
-db.SetMaxOpenConns(128)
-db.SetMaxIdleConns(128)
-db.SetConnMaxLifetime(0)
+### (e) `SELECT *` をやめる（**実施済み・+4.7%**）
+
+`64033f3`、195249 → **204414**、計測 `225308`。
+
+**根拠:**
+
+```
+slow.txt: SELECT * FROM posts WHERE id = ?
+          DB時間の 40.9%（28.5秒 / 6682回 / 1回 4.3ms）で 1位
 ```
 
-**判定材料**: pprof で `syscall` / `net.Dial` 系が上位、または `vmstat` の `sy` が高い、または `id` が余っているのにスコアが伸びない。
-**MySQL側の `max_connections` を超えると即エラーになる**ので、上げる前に確認する:
+**主キー1件の取得に4.3msかかるのは `imgdata`（mediumblob、平均320KB）まで読んでいるから。**
+`6682回 × 320KB = 約2GB` のBLOB読み込みが毎分発生していた。
 
-```sh
-ssh private-isu-1 "mysql -e 'SHOW VARIABLES LIKE \"max_connections\"'"
-```
+画像はファイル配信に切り替えたので、このハンドラでは `imgdata` を使わない。**必要な列だけ取る。**
 
-### (e) `SELECT *` をやめる
-
-`getPostsID` は今も `SELECT * FROM posts WHERE id = ?` で、**表示に使わない `imgdata` を毎回引いている**。
-必要な列だけ書けば転送量が消える（→ [static-files.md](static-files.md) の「Rows sent=1 なのに1ms」の議論と同じ話）。
+> **これは [static-files.md](static-files.md) の「Rows sent=1 / examine=1 なのに1ms」と同じ病気。**
+> **画像をファイル化したら、`SELECT *` を全部潰しに行く。** 片方だけでは効果が出きらない。
 
 ---
 
 ## 3. 手を出す順序と判断基準
 
 ```
-1. pprof / vmstat で「CPUバウンド（計算）」を確認する      <- ここを飛ばさない
-2. flat 上位10個を見て、上の (a)〜(e) のどれに当たるか決める
+1. pprof / vmstat / slow.txt で「アプリ側にコストがある」ことを確認する   <- ここを飛ばさない
+2. 上の (a)〜(e) のどれに当たるか決める。1回あたりのコストが大きい順に取る
 3. 1つだけ直して1コミット、make deploy && make bench
-4. ±7%以内しか動かなかったら「効かなかった」と記録して次へ
+4. 記録する
 ```
+
+**±7%以内の変化をどう扱うか（この章のほぼ全部が該当する）:**
+
+- **「効果が測れた」とは言わない。** ノイズ幅の中なので、仮説の裏取りには使えない。
+- **それでも採用してよい**のは、**やる仕事が純粋に減る変更でリスクがゼロ**のとき（毎回のparse・毎回のcompile・不要な列）。
+- **採用してはいけない**のは、**トレードオフのある変更**（キャッシュ・非同期化・ミドルウェアの設定）。
+  こちらは効果が±7%以内なら**入れない**。壊れるリスクだけが残る。
+- **±7%以内の改善を追いかけて時間を溶かさない。** 桁が変わる的（インデックス・実行計画・N+1）が残っていないか常に確認する。
 
 **やらないこと:**
 
 - GCパラメータ（`GOGC`）をいじる — アロケーション自体を減らす方が確実で、副作用がない。
 - 「なんとなく速そう」なリファクタ — 計測で名前が上位に出ていないものは触らない。
-- 複数の言語レベル改善を1コミットにまとめる — 数%の変化はノイズと区別できず、切り分け不能になる。
+- **原因の異なる改善を1コミットにまとめる** — 数%の変化はノイズと区別できず、切り分け不能になる。
+  （例外: `interpolateParams` と `SetMaxIdleConns` は**どちらも「DBへの往復回数」という同じ原因**に対する手なので、
+  1コミットにまとめてよい。「同じ根拠・同じ計測値を指しているか」が判断基準。）
 
 ---
 

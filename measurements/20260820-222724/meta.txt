@@ -1,0 +1,6 @@
+timestamp : 20260820-222724
+commit    : 0808021  perf: 画像をファイル化してnginxが直接配信する
+app       : private-isu-1 (10.100.0.244)
+bench     : private-isu-4
+note      : 
+dirty     : 1 files uncommitted

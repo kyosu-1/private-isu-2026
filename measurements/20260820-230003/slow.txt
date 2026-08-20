@@ -1,0 +1,318 @@
+Warning: Permanently added '57.183.2.217' (ED25519) to the list of known hosts.
+
+# 6.7s user time, 40ms system time, 28.87M rss, 34.61M vsz
+# Current date: Thu Aug 20 23:01:26 2026
+# Hostname: ip-10-100-0-244
+# Files: /var/log/mysql/slow.log
+# Overall: 142.97k total, 22 unique, 2.34k QPS, 0.45x concurrency ________
+# Time range: 2026-08-20T14:00:05 to 2026-08-20T14:01:06
+# Attribute          total     min     max     avg     95%  stddev  median
+# ============     ======= ======= ======= ======= ======= ======= =======
+# Exec time            28s    30us    12ms   193us   568us   212us   125us
+# Lock time          129ms       0   774us       0     1us     7us     1us
+# Rows sent          1.64M       0     254   12.00   38.53   28.74    0.99
+# Rows examine       3.72M       0   1.83k   27.28  136.99   62.79    1.96
+# Query size        17.80M      28     430  130.53  234.30   74.56  102.22
+
+# Profile
+# Rank Query ID                      Response time Calls R/Call V/M   Item
+# ==== ============================= ============= ===== ====== ===== ====
+#    1 0x0A783D01A0FBFE504282D4A1...  7.3391 26.5% 24796 0.0003  0.00 SELECT comments
+#    2 0x9B36FBB6889AD40E391C181F...  4.9807 18.0% 24796 0.0002  0.00 SELECT comments
+#    3 0x5C29F616FBA5526D7150C784...  4.8448 17.5% 24796 0.0002  0.00 SELECT users
+#    4 0xF0A9E11E05861DFD8A680E56...  2.3330  8.4% 10876 0.0002  0.00 SELECT posts
+#    5 0x396201721CD58410E070DA94...  2.1264  7.7% 19250 0.0001  0.00 SELECT users
+#    6 0xE1A0DDA83D7BE05FF83815E5...  1.0456  3.8%  9454 0.0001  0.00 SELECT posts
+#    7 0xA047A0D0BA167343E5B36786...  0.9932  3.6%  8002 0.0001  0.00 SELECT users
+#    8 0x547ABAB165EA4555475C527C...  0.6113  2.2%  2020 0.0003  0.00 SELECT posts
+#    9 0x26489ECBE26887E480CA8067...  0.5436  2.0%  1897 0.0003  0.00 INSERT users
+#   10 0x9F2038550F51B0A3AB05CA52...  0.4918  1.8%  1837 0.0003  0.00 INSERT comments
+# MISC 0xMISC                         2.3980  8.7% 15242 0.0002   0.0 <12 ITEMS>
+
+# Query 1: 406.49 QPS, 0.12x concurrency, ID 0x0A783D01A0FBFE504282D4A18A4B3507 at byte 33024123
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:05 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         17   24796
+# Exec time     26      7s    50us     5ms   295us   881us   303us   167us
+# Lock time     17    22ms       0   734us       0     1us     8us     1us
+# Rows sent     44 747.32k       0     254   30.86  192.76   60.10    1.96
+# Rows examine  37   1.39M       0     508   58.65  400.73  121.33    1.96
+# Query size    23   4.18M     100     237  176.66  234.30   61.24  212.52
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  #######
+# 100us  ################################################################
+#   1ms  ###
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'comments'\G
+#    SHOW CREATE TABLE `comments`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT * FROM `comments` WHERE `post_id` IN (9824, 9823, 9822, 9821, 9820, 9819, 9818, 9817, 9816, 9815, 9814, 9813, 9812, 9811, 9810, 9809, 9808, 9807, 9806, 9805) ORDER BY `post_id` ASC, `created_at` DESC, `id` DESC\G
+
+# Query 2: 406.49 QPS, 0.08x concurrency, ID 0x9B36FBB6889AD40E391C181F37DD0542 at byte 26224620
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:05 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         17   24796
+# Exec time     17      5s    50us     3ms   200us   490us   158us   152us
+# Lock time     18    23ms       0   634us       0     1us     8us     1us
+# Rows sent      4  77.36k       0      20    3.19   19.46    5.78    0.99
+# Rows examine  19 747.32k       0     254   30.86  192.76   60.10    1.96
+# Query size    22   4.06M      95     232  171.66  223.14   58.33  202.40
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  #################
+# 100us  ################################################################
+#   1ms  #
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'comments'\G
+#    SHOW CREATE TABLE `comments`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT `post_id`, COUNT(*) AS `count` FROM `comments` WHERE `post_id` IN (17813, 17812, 17811, 17810, 17809, 17808, 17807, 17806, 17805, 17804, 17803, 17802, 17801, 17800, 17799, 17798, 17797, 17796, 17795, 17794) GROUP BY `post_id`\G
+
+# Query 3: 406.49 QPS, 0.08x concurrency, ID 0x5C29F616FBA5526D7150C7847FA60150 at byte 9511406
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:05 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         17   24796
+# Exec time     17      5s    32us     3ms   195us   626us   192us   113us
+# Lock time     14    19ms       0   220us       0     1us     4us     1us
+# Rows sent     31 529.48k       1      80   21.87   76.28   18.10   19.46
+# Rows examine  13 529.48k       1      80   21.87   76.28   18.10   19.46
+# Query size    19   3.38M      40     430  143.03  400.73   88.41  130.47
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  ########################
+# 100us  ################################################################
+#   1ms  #
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'users'\G
+#    SHOW CREATE TABLE `users`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT * FROM `users` WHERE `id` IN (575, 255, 222, 256, 85, 192, 548, 528, 702, 680, 578, 65, 259, 207, 878, 764, 72, 244, 638, 939, 888, 546, 306, 788, 944, 856, 275, 8, 822, 627, 554, 135, 791, 2, 227, 322, 414, 429, 147, 954, 867, 119, 408, 606, 869, 763, 418, 365, 453, 218, 918, 205, 902, 637, 272, 520, 582, 130, 6, 316, 379, 332, 186, 48, 516, 846, 110, 487, 990, 691, 593, 237, 982, 308, 525, 868)\G
+
+# Query 4: 178.30 QPS, 0.04x concurrency, ID 0xF0A9E11E05861DFD8A680E56FD6377BB at byte 47079426
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:05 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count          7   10876
+# Exec time      8      2s    97us     3ms   214us   490us   160us   152us
+# Lock time      9    12ms       0   617us     1us     1us    10us     1us
+# Rows sent     12 212.42k      20      20      20      20       0      20
+# Rows examine  11 425.17k      40      44   40.03   38.53    0.30   38.53
+# Query size    10   1.92M     185     185     185     185       0     185
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  #
+# 100us  ################################################################
+#   1ms  #
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'posts'\G
+#    SHOW CREATE TABLE `posts`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT p.`id`, p.`user_id`, p.`body`, p.`mime`, p.`created_at` FROM `posts` p STRAIGHT_JOIN `users` u ON p.`user_id` = u.`id` WHERE u.`del_flg` = 0 ORDER BY p.`created_at` DESC LIMIT 20\G
+
+# Query 5: 320.83 QPS, 0.04x concurrency, ID 0x396201721CD58410E070DA9421CA8C8D at byte 43892718
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:06 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         13   19250
+# Exec time      7      2s    30us     3ms   110us   301us   120us    73us
+# Lock time     13    18ms       0   527us       0     1us     7us     1us
+# Rows sent      1  18.80k       1       1       1       1       0       1
+# Rows examine   0  18.80k       1       1       1       1       0       1
+# Query size     3 716.53k      37      40   38.12   38.53    0.55   36.69
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  ################################################################
+# 100us  ####################
+#   1ms  #
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'users'\G
+#    SHOW CREATE TABLE `users`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT * FROM `users` WHERE `id` = 61\G
+
+# Query 6: 157.57 QPS, 0.02x concurrency, ID 0xE1A0DDA83D7BE05FF83815E58CA35404 at byte 46263460
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:06 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count          6    9454
+# Exec time      3      1s    38us     2ms   110us   273us   111us    76us
+# Lock time      6     9ms       0   441us       0     1us     8us     1us
+# Rows sent      0   9.23k       1       1       1       1       0       1
+# Rows examine   0   9.23k       1       1       1       1       0       1
+# Query size     4 767.74k      80      84   83.16   80.10    0.10   80.10
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  ################################################################
+# 100us  #####################
+#   1ms  #
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'posts'\G
+#    SHOW CREATE TABLE `posts`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT `id`, `user_id`, `body`, `mime`, `created_at` FROM `posts` WHERE `id` = 993\G
+
+# Query 7: 133.37 QPS, 0.02x concurrency, ID 0xA047A0D0BA167343E5B367867F4BDDDD at byte 43356445
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:06 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count          5    8002
+# Exec time      3   993ms    42us     2ms   124us   301us   107us    89us
+# Lock time      5     7ms       0   256us       0     1us     4us     1us
+# Rows sent      0   7.14k       0       1    0.91    0.99    0.28    0.99
+# Rows examine   0   7.14k       0       1    0.91    0.99    0.28    0.99
+# Query size     2 514.64k      62      83   65.86   72.65    3.49   62.76
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  ################################################################
+# 100us  ####################################
+#   1ms  #
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'users'\G
+#    SHOW CREATE TABLE `users`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT * FROM users WHERE account_name = 'carey' AND del_flg = 0\G
+
+# Query 8: 33.67 QPS, 0.01x concurrency, ID 0x547ABAB165EA4555475C527CE8841853 at byte 37156764
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:06 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count          1    2020
+# Exec time      2   611ms   150us     2ms   302us   725us   199us   214us
+# Lock time      1     2ms       0   300us     1us     1us     8us     1us
+# Rows sent      2  39.45k      20      20      20      20       0      20
+# Rows examine   2  81.17k      40      44   41.15   42.48    1.22   40.45
+# Query size     2 463.57k     235     235     235     235       0     235
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us
+# 100us  ################################################################
+#   1ms  #
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'posts'\G
+#    SHOW CREATE TABLE `posts`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT p.`id`, p.`user_id`, p.`body`, p.`mime`, p.`created_at` FROM `posts` p STRAIGHT_JOIN `users` u ON p.`user_id` = u.`id` WHERE u.`del_flg` = 0 AND p.`created_at` <= '2016-01-02T11:45:25+09:00' ORDER BY p.`created_at` DESC LIMIT 20\G
+
+# Query 9: 31.62 QPS, 0.01x concurrency, ID 0x26489ECBE26887E480CA8067F971EA04 at byte 10361186
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:06 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count          1    1897
+# Exec time      1   544ms    57us    12ms   286us   839us   424us   167us
+# Lock time      1     2ms       0   774us     1us     1us    17us     1us
+# Rows sent      0       0       0       0       0       0       0       0
+# Rows examine   0       0       0       0       0       0       0       0
+# Query size     2 400.15k     216     216     216     216       0     216
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  ############
+# 100us  ################################################################
+#   1ms  ##
+#  10ms  #
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'users'\G
+#    SHOW CREATE TABLE `users`\G
+INSERT INTO `users` (`account_name`, `passhash`) VALUES ('pj9CaUmgnIf8ARCkpa26zRcxd','e4c6c2dd617c0dca4169e569105f84f3270129f3ab1dafa89e5051e70517f02a8744785f047835fea0a4d9799de5910dbf1b8ec83b2c4e1fd0b8514087006244')\G
+
+# Query 10: 30.62 QPS, 0.01x concurrency, ID 0x9F2038550F51B0A3AB05CA526E3FEDDC at byte 11268828
+# Scores: V/M = 0.00
+# Time range: 2026-08-20T14:00:06 to 2026-08-20T14:01:06
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count          1    1837
+# Exec time      1   492ms    71us     8ms   267us   725us   351us   167us
+# Lock time      0     1ms       0    36us       0     1us     1us     1us
+# Rows sent      0       0       0       0       0       0       0       0
+# Rows examine   0       0       0       0       0       0       0       0
+# Query size     1 247.92k      84     212  138.20  174.84   24.56  136.99
+# String:
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  #####
+# 100us  ################################################################
+#   1ms  #
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS LIKE 'comments'\G
+#    SHOW CREATE TABLE `comments`\G
+INSERT INTO `comments` (`post_id`, `user_id`, `comment`) VALUES (9486,692,'(･o･)/ﾔｧﾔｧ(･o･)/ﾔｧﾔｧ(･o･)/ﾔｧﾔｧ')\G

@@ -1,0 +1,1 @@
+{"pass":true,"score":193350,"success":177364,"fail":1,"messages":["リダイレクト先URLが正しくありません: expected '^/posts/\\d+$', got '/' (POST /)"]}
