@@ -1,0 +1,6 @@
+timestamp : 20260820-235936
+commit    : 2752193  perf: ユーザーキャッシュに account_name 索引を足す
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 3 files uncommitted

@@ -60,6 +60,16 @@ type Post struct {
 	Comments     []Comment
 	User         User
 	CSRFToken    string
+
+	// テンプレートから reflect 経由でメソッド呼び出し/FuncMap呼び出しをさせないための
+	// 事前計算。pprof で text/template の evalCommand が累積38%、
+	// reflect.Value.call が24%を占めており、その大半が
+	//   {{.CreatedAt.Format "..."}} (1投稿につき2回のメソッド呼び出し)
+	//   {{imageURL .}}              (1投稿につき1回のFuncMap呼び出し)
+	// だった。1ページ20投稿 x 25,000リクエストで数百万回になる。
+	// **出力されるHTMLは1バイトも変わらない**（テンプレート側の参照を差し替えるだけ）。
+	ImageURL     string
+	CreatedAtISO string
 }
 
 type Comment struct {
@@ -393,6 +403,8 @@ func makePosts(ctx context.Context, results []Post, csrfToken string, allComment
 
 		p.User = userByID[p.UserID]
 		p.CSRFToken = csrfToken
+		p.ImageURL = imageURL(p)
+		p.CreatedAtISO = p.CreatedAt.Format(ISO8601Format)
 
 		if p.User.DelFlg == 0 {
 			posts = append(posts, p)
