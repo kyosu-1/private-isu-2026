@@ -160,3 +160,58 @@ make bench        # ベースライン確認
 private-isu 公式は競技 `c7a.large` / ベンチ `c7a.xlarge` を推奨しているが、
 isuenv は全ノード同一タイプだったため両方 `c7a.large` になっていた。
 → isuenv に `--bench` / `--bench-instance-type` を追加する対応を実施。
+
+### 23:15 isuenv を改修してベンチ専用ノードを別タイプにできるようにした
+
+kyosu-1/isuenv#8 （ブランチ → CI green → merge → v0.4.0）。
+
+```sh
+cd ~/ghq/github.com/kyosu-1/isuenv && go install .
+isuenv problems | grep private-isu   # BENCH TYPE 列に c7a.xlarge が出ること
+```
+
+### 23:18 環境を作り直した（公式推奨構成）
+
+```sh
+AWS_PROFILE=personal isuenv down private-isu
+AWS_PROFILE=personal isuenv up private-isu --nodes 1 --bench --ttl 6h
+#   private-isu-1  c7a.large   app
+#   private-isu-2  c7a.xlarge  bench
+ssh private-isu-2 'sudo systemctl disable --now isu-ruby nginx mysql memcached'
+make hosts
+make setup            # 約3分で完全復元（ツール導入/Go切替/配布/マイグレーション/画像1万件書き出し/計測ON）
+ssh private-isu-1 'sudo systemctl restart mysql'   # MySQL設定は再起動が必要
+make bench
+```
+
+**`make setup` 一発で環境が復元できることを実証した。** これが再現性の担保になっている。
+
+このとき見つかった不具合2件（どちらも修正済み）:
+
+- `make setup` の中で `dump-images` が `deploy` より先に走っていた。
+  `cmd/dumpimages` はこのリポジトリのコードなので、配布前だと存在しない。
+- `make bench` が Makefile の `BENCH` をスクリプトに渡していなかった。
+  Make変数は自動ではレシピの環境に入らない。`export` が必要。
+  これで存在しないホストにsshしてベンチが空振りし、score 0 として記録された。
+
+### 23:24 ベンチ機を変えた影響（重要）
+
+**同一コミットで 219,520 → 286,936。差の67,416点はすべてベンチ機の性能。**
+詳細は `scores/log.md` の冒頭に書いた。23:24 をまたいだスコアは比較できない。
+
+### 23:33 fail=2 の原因究明（画像配信の可視性）
+
+「静的ファイルが正しくありません (GET /image/14170.png)」。アクセスログが決定的だった。
+
+```sh
+ssh private-isu-1 'grep "uri:/image/14170" /var/log/nginx/access.log'
+#   status:404 apptime:0.031   <- アプリが404
+#   status:404 apptime:0.034   <- 2回目も404
+#   status:200 apptime:-       <- 以降はnginxがファイルで返す
+```
+
+INSERT をコミットしてからファイルを書いていたため、その隙間に別のリクエストが
+`GET /` で新着投稿を見つけて画像を取りに来ていた。トランザクションで囲んで解決。
+
+**教訓: 「POST後に即座にGETへ反映」は、自分のレスポンスだけでなく
+他のリクエストから見た可視性の話でもある。**
