@@ -26,26 +26,52 @@ make deploy && make bench   # 上がれば継続、下がれば git revert
 - よって **±7%以内の差は「効いた」と言えない**。倍・桁が変わる改善から先に取る。
 - **`fail > 0` はスコアが上がっていても不採用。** 減点は 5xx で -10、リクエスト失敗で -20。
 
-## この環境で実際に効いた順（`scores/log.md` の実測）
+## この環境で実際にやった順と、そのときのスコア（`scores/log.md` の実測）
 
-| # | 改善 | スコア | DELTA | 詳細 |
-| --- | --- | --- | ---: | --- |
-| 0 | **キャッシュヘッダ（画像に expires）** | 340404 → **758615** | **+122.9%** | [improvements/cache-headers.md](improvements/cache-headers.md) |
-| 1 | インデックス追加 | 4423 → **36013** | **+714%** | [improvements/indexes.md](improvements/indexes.md) |
-| 2 | `STRAIGHT_JOIN` で駆動表を固定 | 84487 → **169403** | **+100.5%** | [improvements/n-plus-one.md](improvements/n-plus-one.md) |
-| 3 | N+1 をIN句でまとめる | 50489 → **75586** | **+49.7%** | [improvements/n-plus-one.md](improvements/n-plus-one.md) |
-| 4 | 画像をファイル化しnginx配信 | 38090 → **50489** | **+32.6%** | [improvements/static-files.md](improvements/static-files.md) |
-| 5 | fork/exec のハッシュ計算をやめる | 75586 → **84487** | **+11.8%** | [improvements/templates.md](improvements/templates.md) |
-| 6 | 一覧をJOIN+LIMITに（全件取得をやめる） | 36013 → **38061** | +5.7% | [improvements/n-plus-one.md](improvements/n-plus-one.md) |
-| 7 | `SELECT *` をやめてBLOBを読まない | 195249 → **204414** | +4.7% | [improvements/static-files.md](improvements/static-files.md) |
-| 8 | nginxチューニング | 185773 → **193350** | +4.1% ※fail=1 | [improvements/static-files.md](improvements/static-files.md) |
-| 9 | `interpolateParams` + コネクションプール | 204414 → **212264** | +3.8% | [improvements/templates.md](improvements/templates.md) |
-| 10 | `/initialize` の重い処理を非同期に | 189038 → **195249** | +3.3% | [improvements/static-files.md](improvements/static-files.md) |
-| 11 | テンプレートの起動時parse | 38061 → **39072** | +2.7%（ノイズ幅内） | [improvements/templates.md](improvements/templates.md) |
+| 時刻 | スコア | 変更 | 詳細 |
+| --- | ---: | --- | --- |
+| 21:57 | 4,140 | ベースライン（Go / 無改善） | |
+| 22:15 | **36,013** | `comments` / `posts` にインデックス追加 | [indexes.md](improvements/indexes.md) |
+| 22:20 | 38,061 | 一覧クエリを JOIN + LIMIT に（全件取得をやめる） | [n-plus-one.md](improvements/n-plus-one.md) |
+| 22:22 | 39,072 | テンプレートを起動時に1回だけparse | [templates.md](improvements/templates.md) |
+| 22:29 | **50,489** | 画像をファイル化して nginx 直配信 | [static-files.md](improvements/static-files.md) |
+| 22:33 | **75,586** | `makePosts` の N+1 を IN句でまとめる | [n-plus-one.md](improvements/n-plus-one.md) |
+| 22:35 | 84,487 | `digest()` の fork/exec を廃止 | [templates.md](improvements/templates.md) |
+| 22:38 | **169,403** | 一覧クエリを `STRAIGHT_JOIN` で駆動表固定 | [n-plus-one.md](improvements/n-plus-one.md) |
+| 22:43 | 185,773 | MySQLチューニング | [middleware-tuning.md](../decisions/middleware-tuning.md) |
+| 22:45 | 193,350 | nginxチューニング | [middleware-tuning.md](../decisions/middleware-tuning.md) |
+| 22:52 | 195,249 | `/initialize` の重い処理を非同期に | [static-files.md](improvements/static-files.md) |
+| 22:54 | 204,414 | `SELECT *` をやめてBLOBを読まない | [static-files.md](improvements/static-files.md) |
+| 22:57 | 212,264 | `interpolateParams` + コネクションプール | [templates.md](improvements/templates.md) |
+| 22:59 | 218,768 | 新規投稿の画像をDBに保存しない | [static-files.md](improvements/static-files.md) |
+| | | **← ここでベンチマーカーを `c7a.xlarge` に変更（アプリは無変更）** | |
+| 23:24 | 286,936 | 同一コードで測り直し。差の67,416点は計測器の性能 | |
+| 23:31 | 318,452 | `users` のインメモリキャッシュ | |
+| 23:37 | 332,972 | 投稿のINSERTと画像ファイル作成をトランザクションで囲む | [static-files.md](improvements/static-files.md) |
+| 23:49 | 340,404 | `GOGC=400` | |
+| 23:53 | **758,615** | **画像に `Cache-Control` / `expires`** | [cache-headers.md](improvements/cache-headers.md) |
+| 23:59 | 767,638 | ユーザーキャッシュに `account_name` 索引 | |
+| 00:03 | 803,871 | テンプレートのreflect呼び出しを事前計算に | [templates.md](improvements/templates.md) |
+| 00:29 | **873,466** | 計測ログOFF + 再起動後 | |
 
-**ベースライン 4140 → 212264 で x51.3。**
-**うち #1〜#4 の4手だけで x40.9 を説明できる。大きい順にやる。**
-**#7以降は全部 +5%未満＝ノイズ幅（±7%）の中。積み上げる価値はあるが、順番を間違えてはいけない。**
+### 割合で並べ替えないこと
+
+**同じ大きさの改善でも、そのときのスコアが低いほど割合は大きく出る。**
+インデックス追加の「+714%」は適用時点が4,423点だったからで、絶対値では +31,590点。
+同じ手を後半に入れても同じ割合にはならない。**割合は順位付けの根拠にならない。**
+
+その上で、この環境で**桁が動いた**のは次の4つだった。
+
+- インデックス追加（4,140 → 36,013）
+- 画像をファイル化して nginx 直配信（38,061 → 50,489）
+- N+1 の解消と実行計画の固定（50,489 → 169,403）
+- **画像にキャッシュヘッダ（340,404 → 758,615）**
+
+いずれも「1リクエストを速くする」ではなく **「やらなくていい仕事をやめる」** 系の変更。
+細かいチューニングはその後でよい。
+
+**ベースライン 4,140 → 873,466 で 211倍。**
+ただし 23:24 で計測環境が変わっているので、そこをまたいだ比較はできない。
 
 ## 事故から学んだこと（同じ罠を踏まないため）
 
