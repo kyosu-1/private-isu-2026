@@ -30,6 +30,7 @@ make deploy && make bench   # 上がれば継続、下がれば git revert
 
 | # | 改善 | スコア | DELTA | 詳細 |
 | --- | --- | --- | ---: | --- |
+| 0 | **キャッシュヘッダ（画像に expires）** | 340404 → **758615** | **+122.9%** | [improvements/cache-headers.md](improvements/cache-headers.md) |
 | 1 | インデックス追加 | 4423 → **36013** | **+714%** | [improvements/indexes.md](improvements/indexes.md) |
 | 2 | `STRAIGHT_JOIN` で駆動表を固定 | 84487 → **169403** | **+100.5%** | [improvements/n-plus-one.md](improvements/n-plus-one.md) |
 | 3 | N+1 をIN句でまとめる | 50489 → **75586** | **+49.7%** | [improvements/n-plus-one.md](improvements/n-plus-one.md) |
