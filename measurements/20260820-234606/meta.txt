@@ -1,0 +1,6 @@
+timestamp : 20260820-234606
+commit    : 9ccdb6d  fix: restart-test.sh を単独実行しても最後のベンチが回るようにする
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 1 files uncommitted

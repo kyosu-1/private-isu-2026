@@ -8,6 +8,19 @@ WorkingDirectory=/home/isucon/private_isu/webapp/golang
 EnvironmentFile=/home/isucon/env.sh
 Environment=RACK_ENV=production
 
+# GCの頻度を下げる。pprof で mallocgc が累積14.7%、memclrNoHeapPointers が
+# 6.0% を占めており、GCがCPUの一定割合を食っていた。
+# 既定の GOGC=100 は「ヒープが倍になったらGC」で、このアプリのように
+# リクエストごとに短命な小オブジェクトを大量に作る形だとGC回数が多くなる。
+#
+# 400 にするとヒープが4倍になるまでGCしない。実測でアプリのRSSは
+# 300MB程度なので、増えても1GB強。マシンは3.7GBで、画像1.4GBを載せている
+# ページキャッシュを圧迫しない範囲に収まる。
+# GOMEMLIMIT を保険に入れて、想定外にヒープが伸びてもOOMさせない
+# （swap=0 なのでOOM Killerに殺されると即スコア0になる）。
+Environment=GOGC=400
+Environment=GOMEMLIMIT=1GiB
+
 User=isucon
 Group=isucon
 ExecStart=/home/isucon/private_isu/webapp/golang/app
