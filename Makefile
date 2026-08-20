@@ -107,3 +107,7 @@ info: ## 現在の設定を表示
 	@echo "APP_HOSTS  = $(APP_HOSTS)"
 	@echo "BENCH      = $(BENCH)"
 	@echo "TARGET_IP  = $(TARGET_IP)"
+
+.PHONY: migrate
+migrate: ## webapp/sql/migrations/*.sql を適用する（冪等）
+	@./tools/deploy/migrate.sh $(APP)
