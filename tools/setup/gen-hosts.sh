@@ -33,6 +33,13 @@ fi
     echo "ISU${n}_IP := $ip"
   done
   echo 'TARGET_IP := $(ISU1_IP)'
+
+  # ベンチマーカーは「いちばん番号の大きいノード」。
+  # isuenv の --bench はベンチノードを競技ノードの次の番号で作るので、この規約で当たる。
+  # --bench を使わずに全ノード競技用にしている場合は、Makefile 側で BENCH= を上書きすること。
+  last=""
+  for h in "${HOSTS[@]}"; do last="$h"; done
+  echo "BENCH := $last"
 } > "$OUT"
 
 cat "$OUT"
