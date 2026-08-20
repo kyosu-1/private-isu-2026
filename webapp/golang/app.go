@@ -534,8 +534,12 @@ func getIndex(w http.ResponseWriter, r *http.Request) {
 	// 元の実装は posts 全件(1万行)を毎回取得していた。
 	// 同じ絞り込みをSQL側でやってLIMITする。取れる結果は完全に同じ。
 	err := db.SelectContext(ctx, &results,
+		// STRAIGHT_JOIN で posts を駆動表に固定する。
+		// 素の JOIN だとオプティマイザが users(1222行)を全スキャンして
+		// posts 9961行を結合してから全件ソートする計画を選び、1回20msかかっていた。
+		// posts を idx_created_at の逆順スキャンにすると20行取った時点で打ち切れる(0.1ms)。
 		"SELECT p.`id`, p.`user_id`, p.`body`, p.`mime`, p.`created_at`"+
-			" FROM `posts` p JOIN `users` u ON p.`user_id` = u.`id`"+
+			" FROM `posts` p STRAIGHT_JOIN `users` u ON p.`user_id` = u.`id`"+
 			" WHERE u.`del_flg` = 0"+
 			" ORDER BY p.`created_at` DESC LIMIT ?", postsPerPage)
 	if err != nil {
@@ -651,8 +655,9 @@ func getPosts(w http.ResponseWriter, r *http.Request) {
 	results := []Post{}
 	// getIndex と同じ理由でJOIN+LIMITにする
 	err = db.SelectContext(ctx, &results,
+		// getIndex と同じ理由で STRAIGHT_JOIN
 		"SELECT p.`id`, p.`user_id`, p.`body`, p.`mime`, p.`created_at`"+
-			" FROM `posts` p JOIN `users` u ON p.`user_id` = u.`id`"+
+			" FROM `posts` p STRAIGHT_JOIN `users` u ON p.`user_id` = u.`id`"+
 			" WHERE u.`del_flg` = 0 AND p.`created_at` <= ?"+
 			" ORDER BY p.`created_at` DESC LIMIT ?", t.Format(ISO8601Format), postsPerPage)
 	if err != nil {
