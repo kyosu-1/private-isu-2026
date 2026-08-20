@@ -1,0 +1,6 @@
+timestamp : 20260821-005559
+commit    : 52ac299  fix: memcachedの枯渇でスコアが半減するのを直す
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 4 files uncommitted

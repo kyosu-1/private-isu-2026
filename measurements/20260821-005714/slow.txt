@@ -1,0 +1,2 @@
+Warning: Permanently added '57.183.37.219' (ED25519) to the list of known hosts.
+slow log is empty — make measure-on を実行してからベンチしてください
