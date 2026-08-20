@@ -1,0 +1,6 @@
+timestamp : 20260820-222339
+commit    : 98f7515  chore: pprof を localhost:6060 で有効化
+app       : private-isu-1 (10.100.0.244)
+bench     : private-isu-4
+note      : 
+dirty     : 1 files uncommitted

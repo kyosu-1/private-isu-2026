@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -238,6 +239,42 @@ func imageURL(p Post) string {
 	}
 
 	return "/image/" + strconv.Itoa(p.ID) + ext
+}
+
+// 画像は public/image/<id>.<ext> にファイルとしても持ち、nginxに直接配信させる。
+// DBのバイト列をそのまま書くだけで中身は変換しない。
+const imageDir = "../public/image"
+
+func imagePath(id int, mime string) string {
+	ext := ""
+	switch mime {
+	case "image/jpeg":
+		ext = ".jpg"
+	case "image/png":
+		ext = ".png"
+	case "image/gif":
+		ext = ".gif"
+	default:
+		return ""
+	}
+	return filepath.Join(imageDir, strconv.Itoa(id)+ext)
+}
+
+// saveImageFile は書きかけのファイルがnginxに配信されないよう、
+// 一時ファイルに書いてから rename する（同一ディレクトリなのでrenameは原子的）。
+func saveImageFile(id int, mime string, data []byte) error {
+	p := imagePath(id, mime)
+	if p == "" {
+		return nil
+	}
+	if err := os.MkdirAll(imageDir, 0o755); err != nil {
+		return err
+	}
+	tmp := fmt.Sprintf("%s.tmp%d", p, os.Getpid())
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
 }
 
 func isLogin(u User) bool {
@@ -693,6 +730,13 @@ func postIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// レスポンスを返す前にファイルを作る。
+	// 「POSTしたデータが直後のGETに反映されていること」を満たすため、非同期にはしない。
+	if err := saveImageFile(int(pid), mime, filedata); err != nil {
+		log.Print(err)
+		return
+	}
+
 	http.Redirect(w, r, "/posts/"+strconv.FormatInt(pid, 10), http.StatusFound)
 }
 
@@ -705,10 +749,14 @@ func getImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 通常はnginxの try_files がファイルを直接返すのでここには来ない。
+	// 来るのは「まだ書き出されていない画像」だけなので、DBから復元してファイルを作り、
+	// 次回以降はnginxが返せるようにする。
 	post := Post{}
-	err = db.GetContext(ctx, &post, "SELECT * FROM `posts` WHERE `id` = ?", pid)
+	err = db.GetContext(ctx, &post, "SELECT `id`, `mime`, `imgdata` FROM `posts` WHERE `id` = ?", pid)
 	if err != nil {
 		log.Print(err)
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
@@ -717,6 +765,9 @@ func getImage(w http.ResponseWriter, r *http.Request) {
 	if ext == "jpg" && post.Mime == "image/jpeg" ||
 		ext == "png" && post.Mime == "image/png" ||
 		ext == "gif" && post.Mime == "image/gif" {
+		if err := saveImageFile(post.ID, post.Mime, post.Imgdata); err != nil {
+			log.Print(err)
+		}
 		w.Header().Set("Content-Type", post.Mime)
 		_, err := w.Write(post.Imgdata)
 		if err != nil {

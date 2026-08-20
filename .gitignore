@@ -18,3 +18,6 @@ hosts.generated.mk
 
 # --- OS ---
 .DS_Store
+
+# DBから書き出した画像の実体。サーバー側にだけ存在する（1GB超）
+webapp/public/image/

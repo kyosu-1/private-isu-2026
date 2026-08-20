@@ -47,6 +47,8 @@ down: ## 環境を破棄する
 setup: ## 計測ツール導入 + Go切り替え + 計測ON（冪等）
 	@./tools/setup/install-tools.sh $(APP_HOSTS)
 	@./tools/setup/use-go.sh $(APP_HOSTS)
+	@$(MAKE) migrate
+	@$(MAKE) dump-images
 	@$(MAKE) measure-on
 
 .PHONY: measure-on
@@ -107,6 +109,10 @@ info: ## 現在の設定を表示
 	@echo "APP_HOSTS  = $(APP_HOSTS)"
 	@echo "BENCH      = $(BENCH)"
 	@echo "TARGET_IP  = $(TARGET_IP)"
+
+.PHONY: dump-images
+dump-images: ## posts.imgdata を public/image/ に書き出す（nginx直配信用・冪等）
+	@./tools/deploy/dump-images.sh $(APP)
 
 .PHONY: migrate
 migrate: ## webapp/sql/migrations/*.sql を適用する（冪等）

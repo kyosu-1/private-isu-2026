@@ -28,7 +28,9 @@ for HOST in "${HOSTS[@]}"; do
   # アプリコード（ビルド成果物は送らない。サーバー側でビルドする）
   rsync -az --delete --exclude='app' --exclude='.git' \
     --rsync-path="$ISUCON_RSYNC" webapp/golang/ "$HOST:$REMOTE_APP/golang/"
-  rsync -az --delete \
+  # public/image/ はDBから書き出した画像(1GB超)が入るサーバー側の実体なので、
+  # --delete で消さないよう必ず除外する。
+  rsync -az --delete --exclude='image/' \
     --rsync-path="$ISUCON_RSYNC" webapp/public/ "$HOST:$REMOTE_APP/public/"
 
   # /etc の設定。--delete は付けない（消し事故を避ける）
