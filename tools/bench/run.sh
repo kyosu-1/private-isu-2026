@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# 計測ループの本体。1回叩けば「ログ初期化 → ベンチ → 解析 → 記録」まで終わる。
+#
+# 出力は measurements/<timestamp>/ に全部入る:
+#   score.json     ベンチの生の出力
+#   alp.txt        エンドポイント別の集計（SUM降順 = 合計時間の重い順）
+#   slow.txt       クエリ別の集計（pt-query-digest）
+#   vmstat.txt     ベンチ中のCPU/IO
+#   top.txt        ベンチ直後のプロセス別CPU
+#   meta.txt       コミット・ホスト・条件
+#
+# usage: ./tools/bench/run.sh ["メモ"]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+
+NOTE="${1:-}"
+APP="${APP:-private-isu-1}"
+BENCH_HOST="${BENCH:-private-isu-4}"
+REMOTE_ROOT=/home/isucon/private_isu
+
+TS="$(date +%Y%m%d-%H%M%S)"
+OUT="measurements/$TS"
+mkdir -p "$OUT"
+
+TARGET_IP="${TARGET_IP:-$(ssh "$APP" 'hostname -I | awk "{print \$1}"')}"
+COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo '-')"
+SUBJECT="$(git log -1 --format=%s 2>/dev/null || echo '-')"
+
+{
+  echo "timestamp : $TS"
+  echo "commit    : $COMMIT  $SUBJECT"
+  echo "app       : $APP ($TARGET_IP)"
+  echo "bench     : $BENCH_HOST"
+  echo "note      : $NOTE"
+  echo "dirty     : $(git status --porcelain | wc -l | tr -d ' ') files uncommitted"
+} > "$OUT/meta.txt"
+
+echo "==> [1/4] ログ初期化 ($APP)"
+ssh "$APP" "set -euo pipefail
+  sudo truncate -s 0 /var/log/nginx/access.log
+  sudo truncate -s 0 /var/log/nginx/error.log
+  sudo truncate -s 0 /var/log/mysql/slow.log 2>/dev/null || true
+  # ベンチ中のリソースを裏で記録（ベンチは60秒 + initialize分の余裕）
+  nohup sudo sh -c 'vmstat 1 90 > /tmp/vmstat.txt 2>&1' >/dev/null 2>&1 &
+  sleep 0.2
+"
+
+echo "==> [2/4] ベンチ実行 -> http://$TARGET_IP"
+set +e
+ssh "$BENCH_HOST" "sudo -u isucon $REMOTE_ROOT/benchmarker/bin/benchmarker \
+  -u $REMOTE_ROOT/benchmarker/userdata -t http://$TARGET_IP" \
+  > "$OUT/score.json" 2> "$OUT/bench.stderr"
+BENCH_RC=$?
+set -e
+cat "$OUT/score.json"
+
+echo "==> [3/4] 解析"
+ssh "$APP" "sudo top -bn1 -o %CPU | head -25" > "$OUT/top.txt" 2>&1 || true
+ssh "$APP" "cat /tmp/vmstat.txt" > "$OUT/vmstat.txt" 2>&1 || true
+./tools/analyze/alp.sh  "$APP" > "$OUT/alp.txt"  2>&1 || true
+./tools/analyze/slow.sh "$APP" > "$OUT/slow.txt" 2>&1 || true
+
+echo "==> [4/4] 記録"
+SCORE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["score"])' "$OUT/score.json" 2>/dev/null || echo '')"
+PASS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pass"])' "$OUT/score.json" 2>/dev/null || echo '')"
+FAIL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["fail"])' "$OUT/score.json" 2>/dev/null || echo '')"
+
+if [ -z "$SCORE" ]; then
+  echo "!! スコアを取得できませんでした（ベンチ失敗の可能性）: rc=$BENCH_RC" >&2
+  echo "   $OUT/score.json / $OUT/bench.stderr を確認してください" >&2
+  SCORE=0
+fi
+
+./tools/bench/record.sh "$SCORE" "$OUT" "$NOTE" "$PASS" "$FAIL"
+
+echo
+echo "==> measurements: $OUT"
+echo "--- alp (上位) ---"; head -15 "$OUT/alp.txt" || true

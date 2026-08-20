@@ -1,0 +1,10 @@
+# ISUCON用の追加設定。ファイル名を zz- 始まりにして最後に読ませる。
+[mysqld]
+
+# --- スロークエリ ---
+# 出力先と閾値だけ恒久設定にしておき、記録のON/OFFは実行時に切り替える
+# (tools/setup/measure.sh)。ここを ON にすると再起動後も全クエリを記録し続けて
+# 本番スコアを落とすので、既定は OFF のままにすること。
+slow_query_log      = 0
+slow_query_log_file = /var/log/mysql/slow.log
+long_query_time     = 0
