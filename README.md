@@ -65,6 +65,7 @@ make down           環境を破棄
 | --- | --- |
 | `webapp/golang/` | アプリのソース。改善の主戦場 |
 | `webapp/public/` | 静的ファイル。**内容の変更はレギュレーション違反**なので、配信方法を変えるとき用の参照 |
+| `webapp/sql/migrations/` | インデックス等のDB変更（`make migrate` が番号順に適用）。`webapp/sql/schema.sql` は初期スキーマの参照 |
 | `etc/isu1/` | `/etc/nginx`, `/etc/mysql`, systemd unit。サーバーの設定もコードとして持つ |
 | `tools/` | 計測・デプロイの手順そのもの |
 | `docs/journal.md` | 実行したコマンドの記録。再現性の要 |
@@ -81,3 +82,9 @@ make down           環境を破棄
 | `hosts.generated.mk` | private IP。環境を作り直すたびに変わる |
 | `measurements/**/raw/` | 生ログ。サマリだけ残す |
 | `php/` `python/` `node/` `ruby/` | 使わない参考実装。合計200MB超 |
+
+## ライセンス
+
+MIT（[LICENSE](./LICENSE)）。
+`webapp/` と `docs/reference/` は [catatsuy/private-isu](https://github.com/catatsuy/private-isu)
+（MIT, Copyright (c) 2016 KANEKO Tatsuya）由来で、同ファイル内にその表示を同梱している。
