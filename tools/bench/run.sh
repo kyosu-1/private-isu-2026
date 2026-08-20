@@ -47,6 +47,12 @@ ssh "$APP" "set -euo pipefail
   sleep 0.2
 "
 
+# ベンチマーカー側も測る。
+# アプリ側のCPUに余裕があるのにスコアが伸びないときは、
+# 負荷をかける側が頭打ちになっている可能性を先に潰す必要がある。
+ssh "$BENCH_HOST" "nohup sudo sh -c 'vmstat 1 90 > /tmp/vmstat.txt 2>&1' >/dev/null 2>&1 &
+  sleep 0.2" >/dev/null 2>&1 || true
+
 # ミドルウェアを再起動した直後は、アプリのコネクションプールに死んだ接続が残る。
 # ベンチの最初のリクエストは GET /initialize なので、そこで掴むと
 # 「初期化リクエストに失敗しました」で pass:false になり1回分無駄になる。
@@ -73,6 +79,9 @@ cat "$OUT/score.json"
 echo "==> [3/4] 解析"
 ssh "$APP" "sudo top -bn1 -o %CPU | head -25" > "$OUT/top.txt" 2>&1 || true
 ssh "$APP" "cat /tmp/vmstat.txt" > "$OUT/vmstat.txt" 2>&1 || true
+ssh "$BENCH_HOST" "cat /tmp/vmstat.txt" > "$OUT/vmstat-bench.txt" 2>&1 || true
+# ネットワーク転送量。画像配信が支配的なので帯域が上限になっていないかを見る。
+ssh "$APP" "cat /proc/net/dev | awk 'NR>2 {print \$1, \$2, \$10}'" > "$OUT/netdev.txt" 2>&1 || true
 ./tools/analyze/alp.sh  "$APP" > "$OUT/alp.txt"  2>&1 || true
 ./tools/analyze/slow.sh "$APP" > "$OUT/slow.txt" 2>&1 || true
 
