@@ -177,44 +177,111 @@ func getFlash(w http.ResponseWriter, r *http.Request, key string) string {
 	}
 }
 
+// makePosts は元々、投稿1件ごとに
+//
+//	コメント数(1) + コメント本体(1) + コメント投稿者(N) + 投稿者(1)
+//
+// を個別に引いていた。20件表示で約120クエリ/リクエストになる典型的なN+1。
+// 投稿IDをまとめてIN句で一度に引き、Go側で組み立てる。
+// 取得結果・並び順は元の実装と同じになるようにしてある。
 func makePosts(ctx context.Context, results []Post, csrfToken string, allComments bool) ([]Post, error) {
-	var posts []Post
+	if len(results) == 0 {
+		return nil, nil
+	}
 
+	postIDs := make([]int, 0, len(results))
 	for _, p := range results {
-		err := db.GetContext(ctx, &p.CommentCount, "SELECT COUNT(*) AS `count` FROM `comments` WHERE `post_id` = ?", p.ID)
+		postIDs = append(postIDs, p.ID)
+	}
+
+	// --- コメント数 ---
+	countByPost := make(map[int]int, len(postIDs))
+	{
+		q, args, err := sqlx.In(
+			"SELECT `post_id`, COUNT(*) AS `count` FROM `comments`"+
+				" WHERE `post_id` IN (?) GROUP BY `post_id`", postIDs)
 		if err != nil {
 			return nil, err
 		}
-
-		query := "SELECT * FROM `comments` WHERE `post_id` = ? ORDER BY `created_at` DESC"
-		if !allComments {
-			query += " LIMIT 3"
+		rows := []struct {
+			PostID int `db:"post_id"`
+			Count  int `db:"count"`
+		}{}
+		if err := db.SelectContext(ctx, &rows, q, args...); err != nil {
+			return nil, err
 		}
-		var comments []Comment
-		err = db.SelectContext(ctx, &comments, query, p.ID)
+		for _, r := range rows {
+			countByPost[r.PostID] = r.Count
+		}
+	}
+
+	// --- コメント本体 ---
+	// 元は投稿ごとに ORDER BY created_at DESC [LIMIT 3]。
+	// まとめて新しい順に取り、Go側で投稿ごとに先頭3件だけ残す。
+	commentsByPost := make(map[int][]Comment, len(postIDs))
+	{
+		q, args, err := sqlx.In(
+			"SELECT * FROM `comments` WHERE `post_id` IN (?)"+
+				" ORDER BY `post_id` ASC, `created_at` DESC, `id` DESC", postIDs)
 		if err != nil {
 			return nil, err
 		}
-
-		for i := range comments {
-			err := db.GetContext(ctx, &comments[i].User, "SELECT * FROM `users` WHERE `id` = ?", comments[i].UserID)
-			if err != nil {
-				return nil, err
+		var all []Comment
+		if err := db.SelectContext(ctx, &all, q, args...); err != nil {
+			return nil, err
+		}
+		for _, c := range all {
+			if !allComments && len(commentsByPost[c.PostID]) >= 3 {
+				continue
 			}
+			commentsByPost[c.PostID] = append(commentsByPost[c.PostID], c)
 		}
+	}
 
-		// reverse
+	// --- 投稿者とコメント投稿者をまとめて引く ---
+	userIDSet := make(map[int]struct{})
+	for _, p := range results {
+		userIDSet[p.UserID] = struct{}{}
+	}
+	for _, cs := range commentsByPost {
+		for _, c := range cs {
+			userIDSet[c.UserID] = struct{}{}
+		}
+	}
+	userByID := make(map[int]User, len(userIDSet))
+	if len(userIDSet) > 0 {
+		userIDs := make([]int, 0, len(userIDSet))
+		for id := range userIDSet {
+			userIDs = append(userIDs, id)
+		}
+		q, args, err := sqlx.In("SELECT * FROM `users` WHERE `id` IN (?)", userIDs)
+		if err != nil {
+			return nil, err
+		}
+		var us []User
+		if err := db.SelectContext(ctx, &us, q, args...); err != nil {
+			return nil, err
+		}
+		for _, u := range us {
+			userByID[u.ID] = u
+		}
+	}
+
+	var posts []Post
+	for _, p := range results {
+		p.CommentCount = countByPost[p.ID]
+
+		comments := commentsByPost[p.ID]
+		for i := range comments {
+			comments[i].User = userByID[comments[i].UserID]
+		}
+		// reverse（元の実装と同じく、取得した新しい順を古い順に並べ直す）
 		for i, j := 0, len(comments)-1; i < j; i, j = i+1, j-1 {
 			comments[i], comments[j] = comments[j], comments[i]
 		}
-
 		p.Comments = comments
 
-		err = db.GetContext(ctx, &p.User, "SELECT * FROM `users` WHERE `id` = ?", p.UserID)
-		if err != nil {
-			return nil, err
-		}
-
+		p.User = userByID[p.UserID]
 		p.CSRFToken = csrfToken
 
 		if p.User.DelFlg == 0 {
