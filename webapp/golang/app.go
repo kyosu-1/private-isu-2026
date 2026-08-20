@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bradfitz/gomemcache/memcache"
@@ -94,6 +95,11 @@ func dbInitialize(ctx context.Context) {
 	for _, sql := range sqls {
 		db.ExecContext(ctx, sql)
 	}
+
+	// del_flg がまとめて書き換わるので、キャッシュは差分更新ではなく作り直す。
+	if err := reloadUserCache(ctx); err != nil {
+		log.Print(err)
+	}
 }
 
 func tryLogin(ctx context.Context, accountName, password string) *User {
@@ -132,6 +138,62 @@ func calculatePasshash(ctx context.Context, accountName, password string) string
 	return digest(ctx, password+":"+calculateSalt(ctx, accountName))
 }
 
+// users は1000行程度しかなく、変更されるのは
+//
+//	登録(postRegister) / BAN(postAdminBanned) / 初期化(dbInitialize)
+//
+// の3か所だけ。それなのに1ベンチで 63,208 回引かれており、
+// しかも getSessionUser 経由で **全リクエストのレイテンシ経路**に乗っていた。
+//
+// アプリは1プロセスなので、書き込み側で同期的に更新すれば
+// 「POSTしたデータが直後のGETに反映されること」を満たしたままキャッシュできる。
+// 非同期にしたり TTL で expire させたりは**しない**（それをやると採点条件を落とす）。
+var userCache = struct {
+	sync.RWMutex
+	byID map[int]User
+}{byID: map[int]User{}}
+
+// reloadUserCache はDBから全ユーザーを読み直す。起動時と初期化時に使う。
+func reloadUserCache(ctx context.Context) error {
+	var us []User
+	if err := db.SelectContext(ctx, &us, "SELECT * FROM `users`"); err != nil {
+		return err
+	}
+	m := make(map[int]User, len(us))
+	for _, u := range us {
+		m[u.ID] = u
+	}
+	userCache.Lock()
+	userCache.byID = m
+	userCache.Unlock()
+	return nil
+}
+
+// putUserCache は1件だけ差し替える。登録とBANで使う。
+func putUserCache(u User) {
+	userCache.Lock()
+	userCache.byID[u.ID] = u
+	userCache.Unlock()
+}
+
+func banUserCache(id int) {
+	userCache.Lock()
+	if u, ok := userCache.byID[id]; ok {
+		u.DelFlg = 1
+		userCache.byID[id] = u
+	}
+	userCache.Unlock()
+}
+
+// cachedUserByID は見つからなければ ok=false を返す。
+// 呼び出し側でDBにフォールバックできるようにしてある（取りこぼしで404を出さないため）。
+func cachedUserByID(id int) (User, bool) {
+	userCache.RLock()
+	u, ok := userCache.byID[id]
+	userCache.RUnlock()
+	return u, ok
+}
+
 func getSession(r *http.Request) *sessions.Session {
 	session, _ := store.Get(r, "isuconp-go.session")
 
@@ -146,14 +208,36 @@ func getSessionUser(r *http.Request) User {
 		return User{}
 	}
 
-	u := User{}
+	id, ok := toInt(uid)
+	if !ok {
+		return User{}
+	}
+	if u, ok := cachedUserByID(id); ok {
+		return u
+	}
 
-	err := db.GetContext(ctx, &u, "SELECT * FROM `users` WHERE `id` = ?", uid)
+	u := User{}
+	err := db.GetContext(ctx, &u, "SELECT * FROM `users` WHERE `id` = ?", id)
 	if err != nil {
 		return User{}
 	}
+	putUserCache(u)
 
 	return u
+}
+
+// toInt はセッションに入っている user_id を int にする。
+// gorilla/sessions は gob で復元するので、入れたときの型(int64)のまま返ってくる。
+func toInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	}
+	return 0, false
 }
 
 func getFlash(w http.ResponseWriter, r *http.Request, key string) string {
@@ -241,12 +325,17 @@ func makePosts(ctx context.Context, results []Post, csrfToken string, allComment
 		}
 	}
 	userByID := make(map[int]User, len(userIDSet))
-	if len(userIDSet) > 0 {
-		userIDs := make([]int, 0, len(userIDSet))
-		for id := range userIDSet {
-			userIDs = append(userIDs, id)
+	var missing []int
+	for id := range userIDSet {
+		if u, ok := cachedUserByID(id); ok {
+			userByID[id] = u
+			continue
 		}
-		q, args, err := sqlx.In("SELECT * FROM `users` WHERE `id` IN (?)", userIDs)
+		missing = append(missing, id)
+	}
+	// キャッシュに無いものだけDBから引く（通常は0件）
+	if len(missing) > 0 {
+		q, args, err := sqlx.In("SELECT * FROM `users` WHERE `id` IN (?)", missing)
 		if err != nil {
 			return nil, err
 		}
@@ -256,6 +345,7 @@ func makePosts(ctx context.Context, results []Post, csrfToken string, allComment
 		}
 		for _, u := range us {
 			userByID[u.ID] = u
+			putUserCache(u)
 		}
 	}
 
@@ -575,6 +665,10 @@ func postRegister(w http.ResponseWriter, r *http.Request) {
 		log.Print(err)
 		return
 	}
+	// セッションを張る前にキャッシュへ入れる。
+	// 直後の GET / で getSessionUser が引くので、ここが遅れると未ログイン扱いになる。
+	putUserCache(User{ID: int(uid), AccountName: accountName, Authority: 0, DelFlg: 0})
+
 	session.Values["user_id"] = uid
 	session.Values["csrf_token"] = secureRandomStr(16)
 	session.Save(r, w)
@@ -1011,6 +1105,9 @@ func postAdminBanned(w http.ResponseWriter, r *http.Request) {
 
 	for _, id := range r.Form["uid[]"] {
 		db.ExecContext(ctx, query, 1, id)
+		if n, err := strconv.Atoi(id); err == nil {
+			banUserCache(n)
+		}
 	}
 
 	http.Redirect(w, r, "/admin/banned", http.StatusFound)
@@ -1075,6 +1172,10 @@ func main() {
 	db.SetMaxIdleConns(96)
 	// 接続の寿命は切らない。60秒しか走らないベンチで張り直す理由がない。
 	db.SetConnMaxLifetime(0)
+
+	if err := reloadUserCache(context.Background()); err != nil {
+		log.Fatalf("failed to load users: %s", err)
+	}
 
 	// pprof は競技対象のポート(8080)とは別の localhost:6060 で出す。
 	// 外からは触れないし、アプリのURI/レスポンスも変えないのでレギュレーションに触れない。
