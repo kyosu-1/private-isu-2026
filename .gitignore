@@ -1,0 +1,20 @@
+# --- ビルド成果物（サーバー上で生成する。ローカルには置かない） ---
+webapp/golang/app
+*.test
+
+# --- 大きい/再生成可能なデータ ---
+*.sql.bz2
+*.sql.gz
+*.dump
+
+# --- 計測の生ログ（サマリだけ measurements/ に残す） ---
+measurements/**/raw/
+*.log
+!.gitkeep
+
+# --- 環境依存（isuenv が毎回振り直す） ---
+hosts.generated.mk
+.env.local
+
+# --- OS ---
+.DS_Store
