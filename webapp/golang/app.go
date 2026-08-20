@@ -945,8 +945,27 @@ func postIndex(w http.ResponseWriter, r *http.Request) {
 	//   - DELETE してもInnoDBの表領域は縮まないので、ベンチのたびにディスクが増え続けた
 	// レギュレーションの「書き込まれたデータは再起動後にも取得できること」は
 	// ファイルがディスク上に残ることで満たす。
+	// INSERT と画像ファイルの作成をトランザクションで囲む。
+	//
+	// 先に INSERT をコミットしてからファイルを書くと、その隙間に
+	// 別のリクエストが GET / で新着投稿を見つけて画像を取りに来る。
+	// そのときファイルはまだ無く、nginx の try_files が外れてアプリに落ちるが、
+	// imgdata はDBに入れていないので404を返してしまう。
+	// 実測でこれが「静的ファイルが正しくありません (GET /image/14170.png)」という
+	// ベンチ失敗になった（アクセスログ上、同じ秒に404が2回出たあと200になっていた）。
+	//
+	// コミットを画像ファイル作成のあとにすれば、投稿が見えるようになった時点で
+	// 必ずファイルが存在する。ファイル作成に失敗したらロールバックして
+	// 「画像の無い投稿」を残さない。
+	tx, err := db.BeginTxx(ctx, nil)
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck // コミット済みなら no-op
+
 	query := "INSERT INTO `posts` (`user_id`, `mime`, `imgdata`, `body`) VALUES (?,?,'',?)"
-	result, err := db.ExecContext(
+	result, err := tx.ExecContext(
 		ctx,
 		query,
 		me.ID,
@@ -964,9 +983,12 @@ func postIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// レスポンスを返す前にファイルを作る。
-	// 「POSTしたデータが直後のGETに反映されていること」を満たすため、非同期にはしない。
 	if err := saveImageFile(int(pid), mime, filedata); err != nil {
+		log.Print(err)
+		return
+	}
+
+	if err := tx.Commit(); err != nil {
 		log.Print(err)
 		return
 	}

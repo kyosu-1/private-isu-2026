@@ -1,0 +1,6 @@
+timestamp : 20260820-233205
+commit    : c3e299b  perf: users を書き込み時同期更新のインメモリキャッシュにする
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 3 files uncommitted
