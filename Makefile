@@ -44,12 +44,17 @@ down: ## 環境を破棄する
 
 # ---- 初期セットアップ（環境を作り直したら1回だけ） --------------------------
 .PHONY: setup
-setup: ## 計測ツール導入 + Go切り替え + 計測ON（冪等）
+# deploy を migrate/dump-images より先に回すこと。
+# dump-images はこのリポジトリの cmd/dumpimages をサーバー上でビルドして使うので、
+# コードを配る前に呼ぶと「そんなパッケージは無い」で落ちる。
+setup: ## 環境を作り直したあとの初期化を全部やる（冪等）
 	@./tools/setup/install-tools.sh $(APP_HOSTS)
 	@./tools/setup/use-go.sh $(APP_HOSTS)
+	@$(MAKE) deploy
 	@$(MAKE) migrate
 	@$(MAKE) dump-images
 	@$(MAKE) measure-on
+	@echo "==> setup 完了。make bench でベースラインを取る。"
 
 .PHONY: measure-on
 measure-on: ## nginx LTSVログ + MySQLスロークエリ(long_query_time=0)を有効化

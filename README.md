@@ -41,7 +41,7 @@ make bench
 make help           一覧
 make info           いま何を対象にしているか
 
-make setup          計測ツール導入 + Go切り替え + 計測ON（環境を作り直したら1回）
+make setup          環境を作り直したあとの初期化を全部やる（ツール導入/Go切替/配布/マイグレーション/画像書き出し/計測ON）
 make hosts          private IP を hosts.generated.mk に再生成
 
 make deploy         ローカル -> サーバー 配布 + ビルド + 再起動
