@@ -1,0 +1,6 @@
+timestamp : 20260820-235235
+commit    : 59b9142  experiment: 画像に Cache-Control を付けて再送が減るか測る
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-2
+note      : 
+dirty     : 1 files uncommitted
