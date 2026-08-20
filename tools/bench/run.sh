@@ -17,7 +17,7 @@ cd "$ROOT"
 
 NOTE="${1:-}"
 APP="${APP:-private-isu-1}"
-BENCH_HOST="${BENCH:-private-isu-4}"
+BENCH_HOST="${BENCH:?BENCH が未設定です。make 経由で実行するか BENCH=<host> を渡してください}"
 REMOTE_ROOT=/home/isucon/private_isu
 
 TS="$(date +%Y%m%d-%H%M%S)"

@@ -1,0 +1,6 @@
+timestamp : 20260820-232247
+commit    : 0836e7f  fix: make setup が新規環境で失敗する順序を直す
+app       : private-isu-1 (10.100.0.198)
+bench     : private-isu-4
+note      : 
+dirty     : 1 files uncommitted

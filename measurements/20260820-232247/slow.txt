@@ -1,0 +1,335 @@
+Warning: Permanently added '57.183.37.219' (ED25519) to the list of known hosts.
+
+# 80ms user time, 20ms system time, 28.02M rss, 33.82M vsz
+# Current date: Thu Aug 20 23:22:51 2026
+# Hostname: ip-10-100-0-198
+# Files: /var/log/mysql/slow.log
+# Overall: 10 total, 10 unique, 0 QPS, 0x concurrency ____________________
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute          total     min     max     avg     95%  stddev  median
+# ============     ======= ======= ======= ======= ======= ======= =======
+# Exec time           36ms    44us    26ms     4ms     4ms     7ms   657us
+# Lock time           28us       0    15us     2us     3us     4us     1us
+# Rows sent            308       0     192   30.80   72.65   55.70       0
+# Rows examine       2.63k       0    1000  269.60  964.41  369.57   72.65
+# Query size         1.19k      17     406  121.80  212.52  121.30   44.60
+
+# Profile
+# Rank Query ID                           Response time Calls R/Call V/M  
+# ==== ================================== ============= ===== ====== =====
+#    1 0x0A783D01A0FBFE504282D4A18A4B3507  0.0260 71.3%     1 0.0260  0.00 SELECT comments
+#    2 0xF0A9E11E05861DFD8A680E56FD6377BB  0.0045 12.5%     1 0.0045  0.00 SELECT posts
+#    3 0x8E77BF9E944532A0429655D084E8660D  0.0023  6.4%     1 0.0023  0.00 UPDATE users
+#    4 0x9B36FBB6889AD40E391C181F37DD0542  0.0015  4.2%     1 0.0015  0.00 SELECT comments
+#    5 0x5C29F616FBA5526D7150C7847FA60150  0.0007  1.9%     1 0.0007  0.00 SELECT users
+#    6 0xD64F7712CF69E90773EF81E54CB8E3C1  0.0006  1.6%     1 0.0006  0.00 UPDATE users
+#    7 0xC182E5D3B725AAE1C750ACFD63FEE0DD  0.0005  1.4%     1 0.0005  0.00 DELETE comments
+#    8 0x6EE137E0EE921F80EABA37156419AD82  0.0002  0.5%     1 0.0002  0.00 DELETE users
+#    9 0x77938F0C35A5722A798DE77E477DF648  0.0000  0.1%     1 0.0000  0.00 DELETE posts
+#   10 0x995F41A1456C1CF6746D96521AE5B82C  0.0000  0.1%     1 0.0000  0.00 SET
+
+# Query 1: 0 QPS, 0x concurrency, ID 0x0A783D01A0FBFE504282D4A18A4B3507 at byte 1046
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time     71    26ms    26ms    26ms    26ms    26ms       0    26ms
+# Lock time      3     1us     1us     1us     1us     1us       0     1us
+# Rows sent     62     192     192     192     192     192       0     192
+# Rows examine  14     384     384     384     384     384       0     384
+# Query size    17     218     218     218     218     218       0     218
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us
+# 100us
+#   1ms
+#  10ms  ################################################################
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS FROM `isuconp` LIKE 'comments'\G
+#    SHOW CREATE TABLE `isuconp`.`comments`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT * FROM `comments` WHERE `post_id` IN (10000, 9999, 9998, 9997, 9996, 9995, 9994, 9993, 9991, 9990, 9989, 9988, 9987, 9986, 9985, 9983, 9982, 9981, 9980, 9979) ORDER BY `post_id` ASC, `created_at` DESC, `id` DESC\G
+
+# Query 2: 0 QPS, 0x concurrency, ID 0xF0A9E11E05861DFD8A680E56FD6377BB at byte 235
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time     12     5ms     5ms     5ms     5ms     5ms       0     5ms
+# Lock time     10     3us     3us     3us     3us     3us       0     3us
+# Rows sent      6      20      20      20      20      20       0      20
+# Rows examine   1      44      44      44      44      44       0      44
+# Query size    15     185     185     185     185     185       0     185
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us
+# 100us
+#   1ms  ################################################################
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS FROM `isuconp` LIKE 'posts'\G
+#    SHOW CREATE TABLE `isuconp`.`posts`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT p.`id`, p.`user_id`, p.`body`, p.`mime`, p.`created_at` FROM `posts` p STRAIGHT_JOIN `users` u ON p.`user_id` = u.`id` WHERE u.`del_flg` = 0 ORDER BY p.`created_at` DESC LIMIT 20\G
+
+# Query 3: 0 QPS, 0x concurrency, ID 0x8E77BF9E944532A0429655D084E8660D at byte 2801
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time      6     2ms     2ms     2ms     2ms     2ms       0     2ms
+# Lock time      0       0       0       0       0       0       0       0
+# Rows sent      0       0       0       0       0       0       0       0
+# Rows examine  37    1000    1000    1000    1000    1000       0    1000
+# Query size     2      28      28      28      28      28       0      28
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us
+# 100us
+#   1ms  ################################################################
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS FROM `isuconp` LIKE 'users'\G
+#    SHOW CREATE TABLE `isuconp`.`users`\G
+UPDATE users SET del_flg = 0\G
+# Converted for EXPLAIN
+# EXPLAIN /*!50100 PARTITIONS*/
+select  del_flg = 0 from users \G
+
+# Query 4: 0 QPS, 0x concurrency, ID 0x9B36FBB6889AD40E391C181F37DD0542 at byte 626
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time      4     2ms     2ms     2ms     2ms     2ms       0     2ms
+# Lock time     14     4us     4us     4us     4us     4us       0     4us
+# Rows sent      6      20      20      20      20      20       0      20
+# Rows examine   7     192     192     192     192     192       0     192
+# Query size    17     213     213     213     213     213       0     213
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us
+# 100us
+#   1ms  ################################################################
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS FROM `isuconp` LIKE 'comments'\G
+#    SHOW CREATE TABLE `isuconp`.`comments`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT `post_id`, COUNT(*) AS `count` FROM `comments` WHERE `post_id` IN (10000, 9999, 9998, 9997, 9996, 9995, 9994, 9993, 9991, 9990, 9989, 9988, 9987, 9986, 9985, 9983, 9982, 9981, 9980, 9979) GROUP BY `post_id`\G
+
+# Query 5: 0 QPS, 0x concurrency, ID 0x5C29F616FBA5526D7150C7847FA60150 at byte 1472
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time      1   685us   685us   685us   685us   685us       0   685us
+# Lock time      3     1us     1us     1us     1us     1us       0     1us
+# Rows sent     24      76      76      76      76      76       0      76
+# Rows examine   2      76      76      76      76      76       0      76
+# Query size    33     406     406     406     406     406       0     406
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us
+# 100us  ################################################################
+#   1ms
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS FROM `isuconp` LIKE 'users'\G
+#    SHOW CREATE TABLE `isuconp`.`users`\G
+# EXPLAIN /*!50100 PARTITIONS*/
+SELECT * FROM `users` WHERE `id` IN (838, 925, 544, 14, 922, 314, 517, 740, 455, 383, 487, 672, 549, 509, 357, 410, 342, 750, 792, 575, 727, 276, 112, 363, 648, 89, 161, 92, 566, 248, 961, 8, 878, 355, 736, 896, 442, 876, 945, 304, 598, 701, 471, 631, 714, 86, 409, 230, 41, 75, 974, 969, 573, 37, 386, 697, 979, 296, 618, 117, 266, 273, 311, 963, 149, 775, 649, 476, 859, 362, 82, 804, 652, 722, 395, 646)\G
+
+# Query 6: 0 QPS, 0x concurrency, ID 0xD64F7712CF69E90773EF81E54CB8E3C1 at byte 3036
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time      1   593us   593us   593us   593us   593us       0   593us
+# Lock time      3     1us     1us     1us     1us     1us       0     1us
+# Rows sent      0       0       0       0       0       0       0       0
+# Rows examine  37    1000    1000    1000    1000    1000       0    1000
+# Query size     3      46      46      46      46      46       0      46
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us
+# 100us  ################################################################
+#   1ms
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS FROM `isuconp` LIKE 'users'\G
+#    SHOW CREATE TABLE `isuconp`.`users`\G
+UPDATE users SET del_flg = 1 WHERE id % 50 = 0\G
+# Converted for EXPLAIN
+# EXPLAIN /*!50100 PARTITIONS*/
+select  del_flg = 1 from users where  id % 50 = 0\G
+
+# Query 7: 0 QPS, 0x concurrency, ID 0xC182E5D3B725AAE1C750ACFD63FEE0DD at byte 2559
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time      1   509us   509us   509us   509us   509us       0   509us
+# Lock time     53    15us    15us    15us    15us    15us       0    15us
+# Rows sent      0       0       0       0       0       0       0       0
+# Rows examine   0       0       0       0       0       0       0       0
+# Query size     3      38      38      38      38      38       0      38
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us
+# 100us  ################################################################
+#   1ms
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS FROM `isuconp` LIKE 'comments'\G
+#    SHOW CREATE TABLE `isuconp`.`comments`\G
+DELETE FROM comments WHERE id > 100000\G
+# Converted for EXPLAIN
+# EXPLAIN /*!50100 PARTITIONS*/
+select * from  comments WHERE id > 100000\G
+
+# Query 8: 0 QPS, 0x concurrency, ID 0x6EE137E0EE921F80EABA37156419AD82 at byte 2084
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time      0   187us   187us   187us   187us   187us       0   187us
+# Lock time     10     3us     3us     3us     3us     3us       0     3us
+# Rows sent      0       0       0       0       0       0       0       0
+# Rows examine   0       0       0       0       0       0       0       0
+# Query size     2      33      33      33      33      33       0      33
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us
+# 100us  ################################################################
+#   1ms
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS FROM `isuconp` LIKE 'users'\G
+#    SHOW CREATE TABLE `isuconp`.`users`\G
+DELETE FROM users WHERE id > 1000\G
+# Converted for EXPLAIN
+# EXPLAIN /*!50100 PARTITIONS*/
+select * from  users WHERE id > 1000\G
+
+# Query 9: 0 QPS, 0x concurrency, ID 0x77938F0C35A5722A798DE77E477DF648 at byte 2321
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time      0    44us    44us    44us    44us    44us       0    44us
+# Lock time      0       0       0       0       0       0       0       0
+# Rows sent      0       0       0       0       0       0       0       0
+# Rows examine   0       0       0       0       0       0       0       0
+# Query size     2      34      34      34      34      34       0      34
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  ################################################################
+# 100us
+#   1ms
+#  10ms
+# 100ms
+#    1s
+#  10s+
+# Tables
+#    SHOW TABLE STATUS FROM `isuconp` LIKE 'posts'\G
+#    SHOW CREATE TABLE `isuconp`.`posts`\G
+DELETE FROM posts WHERE id > 10000\G
+# Converted for EXPLAIN
+# EXPLAIN /*!50100 PARTITIONS*/
+select * from  posts WHERE id > 10000\G
+
+# Query 10: 0 QPS, 0x concurrency, ID 0x995F41A1456C1CF6746D96521AE5B82C at byte 0
+# Scores: V/M = 0.00
+# Time range: all events occurred at 2026-08-20T14:22:48
+# Attribute    pct   total     min     max     avg     95%  stddev  median
+# ============ === ======= ======= ======= ======= ======= ======= =======
+# Count         10       1
+# Exec time      0    44us    44us    44us    44us    44us       0    44us
+# Lock time      0       0       0       0       0       0       0       0
+# Rows sent      0       0       0       0       0       0       0       0
+# Rows examine   0       0       0       0       0       0       0       0
+# Query size     1      17      17      17      17      17       0      17
+# String:
+# Databases    isuconp
+# Hosts        localhost
+# Users        isuconp
+# Query_time distribution
+#   1us
+#  10us  ################################################################
+# 100us
+#   1ms
+#  10ms
+# 100ms
+#    1s
+#  10s+
+SET NAMES utf8mb4\G

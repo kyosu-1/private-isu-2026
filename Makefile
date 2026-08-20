@@ -12,6 +12,14 @@ APP_HOSTS ?= $(APP)
 -include hosts.generated.mk
 TARGET_IP ?= $(shell ssh -o ConnectTimeout=5 $(APP) 'hostname -I | awk "{print \$$1}"' 2>/dev/null)
 
+# tools/ 配下のスクリプトは環境変数で対象ホストを受け取る。
+# Make変数は自動ではレシピの環境に入らないので明示的にexportする。
+# （これを忘れてスクリプト側の既定値が使われ、存在しないホストにsshしてベンチが空振りした）
+export APP
+export BENCH
+export APP_HOSTS
+export TARGET_IP
+
 # ---- サーバー上のパス -------------------------------------------------------
 REMOTE_ROOT := /home/isucon/private_isu
 REMOTE_APP  := $(REMOTE_ROOT)/webapp

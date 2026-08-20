@@ -1,0 +1,5 @@
+Warning: Permanently added '57.183.37.219' (ED25519) to the list of known hosts.
+procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------
+ r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu
+ 0  0      0 482748  38764 2883860    0    0  8563  7626 1959   18  5  3 59 33  0  0
+ 0  0      0 478960  38768 2884360    0    0  1412   184 1676 3477  4  7 88  2  0  0
