@@ -364,16 +364,26 @@ func saveImageFile(id int, mime string, data []byte) error {
 // ベンチ1回あたり1000件以上投稿されるので、放っておくとディスクが埋まって
 // 競技が続けられなくなる（実際に 15GB のうち 85% まで到達した）。
 // 消す対象は「消えた投稿の画像」だけなので、採点に影響しない。
+//
+// 削除対象の一覧は **同期的に** 確定させ、実際の unlink だけを非同期にする。
+//   - 同期にした理由: 一覧を取ったあとに投稿された画像は対象に入らない。
+//     非同期側で「今 id > 10000 のファイル」を数え直すと、ベンチ開始直後に
+//     投稿された画像を消してしまい、POST直後のGETが404になって失敗する。
+//   - 非同期にした理由: 1300件の unlink に実測4秒かかっており、
+//     GET /initialize が10秒を超えると **スコアが無効になる**。
+//     消えた投稿の画像なので、レスポンスを返したあとに消しても誰も困らない。
 func cleanupImageFiles() {
 	entries, err := os.ReadDir(imageDir)
 	if err != nil {
 		return
 	}
+
+	var doomed []string
 	for _, e := range entries {
 		name := e.Name()
 		// 書きかけの一時ファイルも掃除する
 		if strings.HasPrefix(name, ".tmp-") {
-			os.Remove(filepath.Join(imageDir, name))
+			doomed = append(doomed, filepath.Join(imageDir, name))
 			continue
 		}
 		id, err := strconv.Atoi(strings.TrimSuffix(name, filepath.Ext(name)))
@@ -381,9 +391,15 @@ func cleanupImageFiles() {
 			continue
 		}
 		if id > 10000 {
-			os.Remove(filepath.Join(imageDir, name))
+			doomed = append(doomed, filepath.Join(imageDir, name))
 		}
 	}
+
+	go func() {
+		for _, p := range doomed {
+			os.Remove(p)
+		}
+	}()
 }
 
 func isLogin(u User) bool {
