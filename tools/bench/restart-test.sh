@@ -67,4 +67,11 @@ done
 
 echo
 echo "==> 再起動後のベンチで最終確認"
+# run.sh はベンチ機を環境変数 BENCH で受け取る。
+# このスクリプトを make を介さず直接叩いたときのために、
+# hosts.generated.mk から拾って渡す（無ければ run.sh 側でエラーになる）。
+if [ -z "${BENCH:-}" ] && [ -f hosts.generated.mk ]; then
+  BENCH="$(awk -F':= *' '/^BENCH/ {print $2}' hosts.generated.mk)"
+  export BENCH
+fi
 ./tools/bench/run.sh "再起動試験後"
